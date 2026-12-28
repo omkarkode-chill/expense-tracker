@@ -61,13 +61,27 @@ export function AuthView({ config, onSignIn, onSignUp, onSaveConfig, onEnterLoca
     <main className="auth-page">
       <div className="auth-card">
         <div className="auth-header">
-          <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="brand-mark" style={{ width: 42, height: 42, borderRadius: 12 }} />
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 64 64"
+            fill="none"
+            className="brand-mark"
+            style={{ width: 42, height: 42, borderRadius: 12 }}
+            aria-hidden="true"
+          >
+            <rect width="64" height="64" rx="16" fill="#0F5C4D" />
+            <rect x="14" y="18" width="36" height="28" rx="6" fill="#F5F4F0" />
+            <path d="M14 27H50" stroke="#0F5C4D" strokeWidth="2.5" />
+            <rect x="20" y="34" width="12" height="4" rx="2" fill="#0F5C4D" />
+            <circle cx="42" cy="36" r="3" fill="#D97736" />
+            <path d="M24 18C24 14.6863 26.6863 12 30 12H34C37.3137 12 40 14.6863 40 18" stroke="#A7D7C5" strokeWidth="3" strokeLinecap="round" />
+          </svg>
           <div>
             <h1 className="auth-title">Spendlog</h1>
             <p className="auth-desc">
               {config
                 ? 'Sign in to access your private, cloud-synced expenses.'
-                : 'Connect your free Supabase project for private phone ↔ laptop sync.'}
+                : 'Connect your free Supabase project for private phone and laptop sync.'}
             </p>
           </div>
         </div>

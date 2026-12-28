@@ -1,6 +1,6 @@
 import type { User } from '@supabase/supabase-js'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { createSampleExpenses } from '../constants'
+import { createSampleExpenses } from '../lib/sampleData'
 import {
   clearManualSupabaseConfig,
   loadLocalExpenses,

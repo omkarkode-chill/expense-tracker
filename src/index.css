@@ -825,7 +825,7 @@ button {
 /* Payment breakdown strip */
 .payment-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(2, 1fr);
   gap: 10px;
 }
 
@@ -985,7 +985,7 @@ button {
 }
 
 .search-field .input {
-  padding-left: 36px;
+  padding-left: 40px;
 }
 
 .input:focus,
