@@ -1,4 +1,4 @@
-import type { CategoryId, CurrencyCode, PaymentMethod } from './types'
+import type { CategoryId, CurrencyCode, SpendingType } from './types'
 
 export interface CategoryMeta {
   id: CategoryId
@@ -92,24 +92,46 @@ export const CATEGORY_MAP: Record<CategoryId, CategoryMeta> = CATEGORIES.reduce(
   {} as Record<CategoryId, CategoryMeta>,
 )
 
-export interface PaymentMethodMeta {
-  id: PaymentMethod
+export interface SpendingTypeMeta {
+  id: SpendingType
   label: string
+  shortLabel: string
+  hint: string
+  color: string
+  colorDark: string
+  tintLight: string
+  tintDark: string
 }
 
-export const PAYMENT_METHODS: PaymentMethodMeta[] = [
-  { id: 'upi', label: 'UPI' },
-  { id: 'card', label: 'Card' },
-  { id: 'cash', label: 'Cash' },
-  { id: 'bank', label: 'Bank' },
+export const SPENDING_TYPES: SpendingTypeMeta[] = [
+  {
+    id: 'need',
+    label: 'Needs',
+    shortLabel: 'Need',
+    hint: 'Essentials like rice, bills',
+    color: '#157A55',
+    colorDark: '#39B985',
+    tintLight: '#E6F5EF',
+    tintDark: 'rgba(57, 185, 133, 0.16)',
+  },
+  {
+    id: 'want',
+    label: 'Wants',
+    shortLabel: 'Want',
+    hint: 'Extras like pizza, movies',
+    color: '#D97736',
+    colorDark: '#E89154',
+    tintLight: '#FDF1E8',
+    tintDark: 'rgba(232, 145, 84, 0.16)',
+  },
 ]
 
-export const PAYMENT_METHOD_MAP: Record<PaymentMethod, string> = PAYMENT_METHODS.reduce(
+export const SPENDING_TYPE_MAP: Record<SpendingType, SpendingTypeMeta> = SPENDING_TYPES.reduce(
   (acc, item) => {
-    acc[item.id] = item.label
+    acc[item.id] = item
     return acc
   },
-  {} as Record<PaymentMethod, string>,
+  {} as Record<SpendingType, SpendingTypeMeta>,
 )
 
 export interface CurrencyMeta {

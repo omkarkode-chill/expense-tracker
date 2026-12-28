@@ -10,7 +10,7 @@ import {
   savePreferredMode,
 } from '../lib/storage'
 import { getActiveSupabaseConfig, getSupabaseClient } from '../lib/supabase'
-import type { CategoryId, Expense, ExpenseInput, PaymentMethod, SupabaseConfig, SyncStatus } from '../types'
+import type { CategoryId, Expense, ExpenseInput, SpendingType, SupabaseConfig, SyncStatus } from '../types'
 
 interface DbExpenseRow {
   id: string
@@ -18,20 +18,21 @@ interface DbExpenseRow {
   amount: number | string
   category: string
   note: string | null
-  payment_method: string | null
+  spending_type: string | null
   expense_date: string
   created_at: string
   updated_at: string
 }
 
 function rowToExpense(row: DbExpenseRow): Expense {
+  const spendingType: SpendingType = row.spending_type === 'want' ? 'want' : 'need'
   return {
     id: row.id,
     userId: row.user_id,
     amount: Number(row.amount),
     category: row.category as CategoryId,
     note: row.note ?? '',
-    paymentMethod: (row.payment_method ?? 'upi') as PaymentMethod,
+    spendingType,
     date: row.expense_date,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -138,7 +139,7 @@ export function useExpenses() {
 
     const { data, error } = await supabase
       .from('expenses')
-      .select('id, user_id, amount, category, note, payment_method, expense_date, created_at, updated_at')
+      .select('id, user_id, amount, category, note, spending_type, expense_date, created_at, updated_at')
       .order('expense_date', { ascending: false })
       .order('created_at', { ascending: false })
 
@@ -243,7 +244,7 @@ export function useExpenses() {
           amount: Math.round(input.amount * 100) / 100,
           category: input.category,
           note: input.note.trim(),
-          paymentMethod: input.paymentMethod,
+          spendingType: input.spendingType,
           date: input.date,
           createdAt: now,
           updatedAt: now,
@@ -270,10 +271,10 @@ export function useExpenses() {
           amount: Math.round(input.amount * 100) / 100,
           category: input.category,
           note: input.note.trim(),
-          payment_method: input.paymentMethod,
+          spending_type: input.spendingType,
           expense_date: input.date,
         })
-        .select('id, user_id, amount, category, note, payment_method, expense_date, created_at, updated_at')
+        .select('id, user_id, amount, category, note, spending_type, expense_date, created_at, updated_at')
         .single()
 
       if (error) {
@@ -305,7 +306,7 @@ export function useExpenses() {
                 amount: Math.round(input.amount * 100) / 100,
                 category: input.category,
                 note: input.note.trim(),
-                paymentMethod: input.paymentMethod,
+                spendingType: input.spendingType,
                 date: input.date,
                 updatedAt: now,
               }
@@ -332,11 +333,11 @@ export function useExpenses() {
           amount: Math.round(input.amount * 100) / 100,
           category: input.category,
           note: input.note.trim(),
-          payment_method: input.paymentMethod,
+          spending_type: input.spendingType,
           expense_date: input.date,
         })
         .eq('id', id)
-        .select('id, user_id, amount, category, note, payment_method, expense_date, created_at, updated_at')
+        .select('id, user_id, amount, category, note, spending_type, expense_date, created_at, updated_at')
         .single()
 
       if (error) {
@@ -400,7 +401,7 @@ export function useExpenses() {
           amount: Math.round(row.amount * 100) / 100,
           category: row.category,
           note: row.note.trim(),
-          paymentMethod: row.paymentMethod,
+          spendingType: row.spendingType,
           date: row.date,
           createdAt: now,
           updatedAt: now,
@@ -425,14 +426,14 @@ export function useExpenses() {
         amount: Math.round(row.amount * 100) / 100,
         category: row.category,
         note: row.note.trim(),
-        payment_method: row.paymentMethod,
+        spending_type: row.spendingType,
         expense_date: row.date,
       }))
 
       const { data, error } = await supabase
         .from('expenses')
         .insert(payload)
-        .select('id, user_id, amount, category, note, payment_method, expense_date, created_at, updated_at')
+        .select('id, user_id, amount, category, note, spending_type, expense_date, created_at, updated_at')
 
       if (error) {
         setSyncStatus('error')

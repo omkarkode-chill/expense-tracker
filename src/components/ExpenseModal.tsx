@@ -1,8 +1,8 @@
-import { Trash2, X } from 'lucide-react'
+import { ShieldCheck, Sparkles, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { CATEGORIES, CURRENCY_MAP, PAYMENT_METHODS } from '../constants'
+import { CATEGORIES, CURRENCY_MAP, SPENDING_TYPES } from '../constants'
 import { getTodayISO } from '../lib/format'
-import type { CategoryId, CurrencyCode, Expense, ExpenseInput, PaymentMethod } from '../types'
+import type { CategoryId, CurrencyCode, Expense, ExpenseInput, SpendingType } from '../types'
 import { CategoryIcon } from './CategoryIcon'
 
 interface ExpenseModalProps {
@@ -47,7 +47,7 @@ function ExpenseModalContent({
 }: Omit<ExpenseModalProps, 'open'>) {
   const [amount, setAmount] = useState(editing ? String(editing.amount) : '')
   const [category, setCategory] = useState<CategoryId>(editing?.category ?? 'food')
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(editing?.paymentMethod ?? 'upi')
+  const [spendingType, setSpendingType] = useState<SpendingType>(editing?.spendingType ?? 'need')
   const [date, setDate] = useState(editing?.date ?? getTodayISO())
   const [note, setNote] = useState(editing?.note ?? '')
   const [saving, setSaving] = useState(false)
@@ -76,7 +76,7 @@ function ExpenseModalContent({
         {
           amount: Math.round(parsed * 100) / 100,
           category,
-          paymentMethod,
+          spendingType,
           date,
           note: note.trim(),
         },
@@ -165,19 +165,29 @@ function ExpenseModalContent({
           </div>
 
           <div className="form-field">
-            <span className="form-label">Payment method</span>
-            <div className="payment-chips">
-              {PAYMENT_METHODS.map((pm) => (
-                <button
-                  key={pm.id}
-                  type="button"
-                  id={`pay-${pm.id}`}
-                  className={`payment-chip ${paymentMethod === pm.id ? 'active' : ''}`}
-                  onClick={() => setPaymentMethod(pm.id)}
-                >
-                  {pm.label}
-                </button>
-              ))}
+            <span className="form-label">Need or Want</span>
+            <div className="spending-type-grid" role="radiogroup" aria-label="Need or Want">
+              {SPENDING_TYPES.map((st) => {
+                const isActive = spendingType === st.id
+                const Icon = st.id === 'need' ? ShieldCheck : Sparkles
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    id={`type-${st.id}`}
+                    role="radio"
+                    aria-checked={isActive}
+                    className={`spending-type-choice ${st.id} ${isActive ? 'active' : ''}`}
+                    onClick={() => setSpendingType(st.id)}
+                  >
+                    <Icon size={17} className="spending-type-icon" />
+                    <span className="spending-type-text">
+                      <span className="spending-type-title">{st.shortLabel}</span>
+                      <span className="spending-type-hint">{st.hint}</span>
+                    </span>
+                  </button>
+                )
+              })}
             </div>
           </div>
 
@@ -204,7 +214,7 @@ function ExpenseModalContent({
                 id="expense-note"
                 type="text"
                 maxLength={140}
-                placeholder="Coffee, metro, rent..."
+                placeholder="Rice, pizza, rent..."
                 className="input"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}

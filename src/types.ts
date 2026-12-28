@@ -9,7 +9,7 @@ export type CategoryId =
   | 'travel'
   | 'other'
 
-export type PaymentMethod = 'upi' | 'card' | 'cash' | 'bank'
+export type SpendingType = 'need' | 'want'
 
 export type CurrencyCode = 'INR' | 'USD' | 'EUR' | 'GBP'
 
@@ -25,7 +25,7 @@ export interface Expense {
   amount: number
   category: CategoryId
   note: string
-  paymentMethod: PaymentMethod
+  spendingType: SpendingType
   date: string // YYYY-MM-DD (local date)
   createdAt: string
   updatedAt: string
@@ -35,7 +35,7 @@ export interface ExpenseInput {
   amount: number
   category: CategoryId
   note: string
-  paymentMethod: PaymentMethod
+  spendingType: SpendingType
   date: string
 }
 

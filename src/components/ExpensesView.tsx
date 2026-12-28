@@ -1,8 +1,8 @@
 import { Plus, ReceiptText, Search, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { CATEGORIES, CATEGORY_MAP, PAYMENT_METHODS, PAYMENT_METHOD_MAP } from '../constants'
+import { CATEGORIES, CATEGORY_MAP, SPENDING_TYPES, SPENDING_TYPE_MAP } from '../constants'
 import { formatCurrency, formatDateHeading, formatMonthLabel, getMonthKey } from '../lib/format'
-import type { CategoryId, CurrencyCode, Expense, PaymentMethod } from '../types'
+import type { CategoryId, CurrencyCode, Expense, SpendingType } from '../types'
 import { CategoryIcon } from './CategoryIcon'
 
 type SortOrder = 'newest' | 'oldest' | 'highest' | 'lowest'
@@ -13,7 +13,9 @@ interface ExpensesViewProps {
   currency: CurrencyCode
   isDark: boolean
   initialCategory: CategoryId | 'all'
+  initialSpendingType: SpendingType | 'all'
   onCategoryChange: (category: CategoryId | 'all') => void
+  onSpendingTypeChange: (spendingType: SpendingType | 'all') => void
   onAddExpense: () => void
   onEditExpense: (expense: Expense) => void
 }
@@ -24,13 +26,14 @@ export function ExpensesView({
   currency,
   isDark,
   initialCategory,
+  initialSpendingType,
   onCategoryChange,
+  onSpendingTypeChange,
   onAddExpense,
   onEditExpense,
 }: ExpensesViewProps) {
   const [scope, setScope] = useState<'month' | 'all'>('month')
   const [query, setQuery] = useState('')
-  const [paymentFilter, setPaymentFilter] = useState<PaymentMethod | 'all'>('all')
   const [sortOrder, setSortOrder] = useState<SortOrder>('newest')
 
   const filtered = useMemo(() => {
@@ -38,12 +41,13 @@ export function ExpensesView({
     const list = expenses.filter((e) => {
       if (scope === 'month' && getMonthKey(e.date) !== selectedMonth) return false
       if (initialCategory !== 'all' && e.category !== initialCategory) return false
-      if (paymentFilter !== 'all' && e.paymentMethod !== paymentFilter) return false
+      if (initialSpendingType !== 'all' && e.spendingType !== initialSpendingType) return false
       if (q) {
         const cat = CATEGORY_MAP[e.category]?.label.toLowerCase() ?? ''
-        const pay = PAYMENT_METHOD_MAP[e.paymentMethod]?.toLowerCase() ?? ''
+        const st = SPENDING_TYPE_MAP[e.spendingType]
+        const typeText = `${st?.label ?? ''} ${st?.shortLabel ?? ''}`.toLowerCase()
         const note = e.note.toLowerCase()
-        if (!note.includes(q) && !cat.includes(q) && !pay.includes(q)) return false
+        if (!note.includes(q) && !cat.includes(q) && !typeText.includes(q)) return false
       }
       return true
     })
@@ -61,7 +65,7 @@ export function ExpensesView({
           return b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)
       }
     })
-  }, [expenses, scope, selectedMonth, initialCategory, paymentFilter, query, sortOrder])
+  }, [expenses, scope, selectedMonth, initialCategory, initialSpendingType, query, sortOrder])
 
   const filteredTotal = useMemo(() => filtered.reduce((sum, e) => sum + e.amount, 0), [filtered])
 
@@ -83,7 +87,7 @@ export function ExpensesView({
     }))
   }, [filtered, sortOrder, filteredTotal])
 
-  const hasFilters = Boolean(query.trim() || initialCategory !== 'all' || paymentFilter !== 'all')
+  const hasFilters = Boolean(query.trim() || initialCategory !== 'all' || initialSpendingType !== 'all')
 
   return (
     <div>
@@ -113,22 +117,22 @@ export function ExpensesView({
               id="expense-search"
               type="search"
               className="input"
-              placeholder="Search note, category, or payment..."
+              placeholder="Search note, category, or need/want..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
 
           <select
-            aria-label="Filter by payment method"
+            aria-label="Filter by Need or Want"
             className="select select-compact"
-            value={paymentFilter}
-            onChange={(e) => setPaymentFilter(e.target.value as PaymentMethod | 'all')}
+            value={initialSpendingType}
+            onChange={(e) => onSpendingTypeChange(e.target.value as SpendingType | 'all')}
           >
-            <option value="all">All payments</option>
-            {PAYMENT_METHODS.map((pm) => (
-              <option key={pm.id} value={pm.id}>
-                {pm.label}
+            <option value="all">Needs & Wants</option>
+            {SPENDING_TYPES.map((st) => (
+              <option key={st.id} value={st.id}>
+                {st.label}
               </option>
             ))}
           </select>
@@ -175,7 +179,7 @@ export function ExpensesView({
           <h2 className="empty-title">No matching expenses</h2>
           <p className="empty-desc">
             {hasFilters
-              ? 'Try clearing your search or category filter.'
+              ? 'Try clearing your search or filters.'
               : `You haven't logged any expenses in ${formatMonthLabel(selectedMonth)}.`}
           </p>
           <div className="empty-actions">
@@ -185,7 +189,7 @@ export function ExpensesView({
                 className="btn btn-secondary"
                 onClick={() => {
                   setQuery('')
-                  setPaymentFilter('all')
+                  onSpendingTypeChange('all')
                   onCategoryChange('all')
                 }}
               >
@@ -209,6 +213,7 @@ export function ExpensesView({
               </div>
               {group.items.map((expense) => {
                 const cat = CATEGORY_MAP[expense.category] ?? CATEGORY_MAP.other
+                const st = SPENDING_TYPE_MAP[expense.spendingType] ?? SPENDING_TYPE_MAP.need
                 return (
                   <button
                     key={expense.id}
@@ -230,7 +235,15 @@ export function ExpensesView({
                       <div className="expense-meta">
                         <span>{cat.label}</span>
                         <span>·</span>
-                        <span>{PAYMENT_METHOD_MAP[expense.paymentMethod] ?? expense.paymentMethod}</span>
+                        <span
+                          className="type-badge"
+                          style={{
+                            background: isDark ? st.tintDark : st.tintLight,
+                            color: isDark ? st.colorDark : st.color,
+                          }}
+                        >
+                          {st.shortLabel}
+                        </span>
                         {(sortOrder === 'highest' || sortOrder === 'lowest') && (
                           <>
                             <span>·</span>
