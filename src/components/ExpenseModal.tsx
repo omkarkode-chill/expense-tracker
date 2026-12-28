@@ -1,0 +1,243 @@
+import { Trash2, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { CATEGORIES, CURRENCY_MAP, PAYMENT_METHODS } from '../constants'
+import { getTodayISO } from '../lib/format'
+import type { CategoryId, CurrencyCode, Expense, ExpenseInput, PaymentMethod } from '../types'
+import { CategoryIcon } from './CategoryIcon'
+
+interface ExpenseModalProps {
+  open: boolean
+  currency: CurrencyCode
+  editing: Expense | null
+  onClose: () => void
+  onSave: (input: ExpenseInput, editingId?: string) => Promise<void>
+  onDelete: (id: string) => Promise<void>
+}
+
+export function ExpenseModal({ open, currency, editing, onClose, onSave, onDelete }: ExpenseModalProps) {
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
+
+  if (!open) return null
+
+  return (
+    <ExpenseModalContent
+      key={editing?.id ?? 'new-expense'}
+      currency={currency}
+      editing={editing}
+      onClose={onClose}
+      onSave={onSave}
+      onDelete={onDelete}
+    />
+  )
+}
+
+function ExpenseModalContent({
+  currency,
+  editing,
+  onClose,
+  onSave,
+  onDelete,
+}: Omit<ExpenseModalProps, 'open'>) {
+  const [amount, setAmount] = useState(editing ? String(editing.amount) : '')
+  const [category, setCategory] = useState<CategoryId>(editing?.category ?? 'food')
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(editing?.paymentMethod ?? 'upi')
+  const [date, setDate] = useState(editing?.date ?? getTodayISO())
+  const [note, setNote] = useState(editing?.note ?? '')
+  const [saving, setSaving] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const symbol = CURRENCY_MAP[currency]?.symbol ?? '₹'
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    setError(null)
+
+    const parsed = Number(amount)
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setError('Enter a valid amount greater than 0.')
+      return
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      setError('Pick a valid expense date.')
+      return
+    }
+
+    setSaving(true)
+    try {
+      await onSave(
+        {
+          amount: Math.round(parsed * 100) / 100,
+          category,
+          paymentMethod,
+          date,
+          note: note.trim(),
+        },
+        editing?.id,
+      )
+      onClose()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save expense.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleDelete() {
+    if (!editing) return
+    if (!confirmDelete) {
+      setConfirmDelete(true)
+      return
+    }
+    setSaving(true)
+    setError(null)
+    try {
+      await onDelete(editing.id)
+      onClose()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete expense.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="expense-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <div className="modal-sheet">
+        <div className="modal-header">
+          <h2 id="expense-modal-title" className="modal-title">
+            {editing ? 'Edit expense' : 'Add expense'}
+          </h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close modal">
+            <X size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit}>
+          <div className="amount-input-wrap">
+            <span className="amount-symbol">{symbol}</span>
+            <input
+              id="expense-amount"
+              type="number"
+              inputMode="decimal"
+              step="0.01"
+              min="0.01"
+              placeholder="0"
+              className="amount-input tabular"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              autoFocus
+              required
+            />
+          </div>
+
+          <div className="form-field">
+            <span className="form-label">Category</span>
+            <div className="category-grid">
+              {CATEGORIES.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  id={`cat-${item.id}`}
+                  className={`category-choice ${category === item.id ? 'active' : ''}`}
+                  onClick={() => setCategory(item.id)}
+                >
+                  <CategoryIcon category={item.id} size={18} />
+                  <span>{item.shortLabel}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="form-field">
+            <span className="form-label">Payment method</span>
+            <div className="payment-chips">
+              {PAYMENT_METHODS.map((pm) => (
+                <button
+                  key={pm.id}
+                  type="button"
+                  id={`pay-${pm.id}`}
+                  className={`payment-chip ${paymentMethod === pm.id ? 'active' : ''}`}
+                  onClick={() => setPaymentMethod(pm.id)}
+                >
+                  {pm.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="form-row-2">
+            <div className="form-field">
+              <label htmlFor="expense-date" className="form-label">
+                Date
+              </label>
+              <input
+                id="expense-date"
+                type="date"
+                className="input tabular"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="form-field">
+              <label htmlFor="expense-note" className="form-label">
+                Note
+              </label>
+              <input
+                id="expense-note"
+                type="text"
+                maxLength={140}
+                placeholder="Coffee, metro, rent..."
+                className="input"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {error && <p className="form-error">{error}</p>}
+
+          <div className="modal-footer">
+            {editing && (
+              <button
+                type="button"
+                id="delete-expense-btn"
+                className="btn btn-danger btn-sm"
+                onClick={handleDelete}
+                disabled={saving}
+              >
+                <Trash2 size={15} />
+                {confirmDelete ? 'Confirm delete' : 'Delete'}
+              </button>
+            )}
+            <div className="modal-footer-right">
+              <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
+                Cancel
+              </button>
+              <button type="submit" id="save-expense-btn" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Saving…' : editing ? 'Save changes' : 'Add expense'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}

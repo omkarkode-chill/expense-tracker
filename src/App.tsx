@@ -1,0 +1,383 @@
+import {
+  ChevronLeft,
+  ChevronRight,
+  Cloud,
+  LayoutDashboard,
+  ListOrdered,
+  Plus,
+  Settings,
+} from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { AuthView } from './components/AuthView'
+import { ExpenseModal } from './components/ExpenseModal'
+import { ExpensesView } from './components/ExpensesView'
+import { OverviewView } from './components/OverviewView'
+import { SettingsView } from './components/SettingsView'
+import { useExpenses } from './hooks/useExpenses'
+import { formatMonthLabel, getCurrentMonthKey, shiftMonthKey } from './lib/format'
+import { loadSettings, saveSettings } from './lib/storage'
+import type { AppSettings, AppView, CategoryId, Expense, ExpenseInput } from './types'
+
+export function App() {
+  const {
+    config,
+    mode,
+    user,
+    authReady,
+    expenses,
+    syncStatus,
+    lastSyncedAt,
+    errorMessage,
+    hasSupabaseConfig,
+    signIn,
+    signUp,
+    signOut,
+    saveSupabaseConnection,
+    disconnectSupabaseConfig,
+    enterLocalMode,
+    enterCloudMode,
+    fetchCloudExpenses,
+    addExpense,
+    updateExpense,
+    deleteExpense,
+    importExpenses,
+    loadSampleData,
+    clearLocalData,
+  } = useExpenses()
+
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings())
+  const [systemDark, setSystemDark] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)').matches : false,
+  )
+  const [view, setView] = useState<AppView>('overview')
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey())
+  const [historyCategory, setHistoryCategory] = useState<CategoryId | 'all'>('all')
+  const [modalOpen, setModalOpen] = useState(false)
+  const [editingExpense, setEditingExpense] = useState<Expense | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
+
+  const currentMonthKey = getCurrentMonthKey()
+  const isDark = settings.theme === 'dark' || (settings.theme === 'system' && systemDark)
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = isDark ? 'dark' : 'light'
+  }, [isDark])
+
+  const notify = useCallback((message: string) => {
+    setToast(message)
+  }, [])
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(null), 3200)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+
+  function handleUpdateSettings(next: AppSettings) {
+    setSettings(next)
+    saveSettings(next)
+  }
+
+  function openNewExpense() {
+    setEditingExpense(null)
+    setModalOpen(true)
+  }
+
+  function openEditExpense(expense: Expense) {
+    setEditingExpense(expense)
+    setModalOpen(true)
+  }
+
+  async function handleSaveExpense(input: ExpenseInput, editingId?: string) {
+    if (editingId) {
+      await updateExpense(editingId, input)
+      notify('Expense updated.')
+    } else {
+      await addExpense(input)
+      notify('Expense added.')
+    }
+  }
+
+  async function handleDeleteExpense(id: string) {
+    await deleteExpense(id)
+    notify('Expense deleted.')
+  }
+
+  function handleOpenCategory(category: CategoryId) {
+    setHistoryCategory(category)
+    setView('expenses')
+  }
+
+  if (!authReady && mode === 'cloud' && hasSupabaseConfig) {
+    return (
+      <div className="loading-screen">
+        <div className="spinner" />
+        <span>Loading Spendlog…</span>
+      </div>
+    )
+  }
+
+  // Show auth / Supabase setup when in cloud mode and not signed in
+  if (mode === 'cloud' && (!hasSupabaseConfig || !user)) {
+    return (
+      <AuthView
+        config={config}
+        onSignIn={signIn}
+        onSignUp={signUp}
+        onSaveConfig={(url, key) => {
+          saveSupabaseConnection(url, key)
+          notify('Supabase project saved.')
+        }}
+        onEnterLocalMode={() => {
+          enterLocalMode()
+          notify('Switched to local browser mode.')
+        }}
+      />
+    )
+  }
+
+  const syncLabel =
+    mode === 'local'
+      ? 'Local'
+      : syncStatus === 'synced'
+        ? 'Synced'
+        : syncStatus === 'syncing'
+          ? 'Syncing'
+          : syncStatus === 'offline'
+            ? 'Offline'
+            : 'Sync error'
+
+  return (
+    <div className="app-shell">
+      <header className="top-bar">
+        <div className="top-bar-inner">
+          <a
+            href="#overview"
+            className="brand"
+            onClick={(e) => {
+              e.preventDefault()
+              setView('overview')
+            }}
+          >
+            <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="brand-mark" />
+            <span>Spendlog</span>
+          </a>
+
+          <nav className="desktop-nav" aria-label="Primary">
+            <button
+              type="button"
+              id="nav-overview"
+              className={`nav-tab ${view === 'overview' ? 'active' : ''}`}
+              onClick={() => setView('overview')}
+            >
+              <LayoutDashboard size={15} />
+              Overview
+            </button>
+            <button
+              type="button"
+              id="nav-expenses"
+              className={`nav-tab ${view === 'expenses' ? 'active' : ''}`}
+              onClick={() => setView('expenses')}
+            >
+              <ListOrdered size={15} />
+              Expenses
+            </button>
+            <button
+              type="button"
+              id="nav-settings"
+              className={`nav-tab ${view === 'settings' ? 'active' : ''}`}
+              onClick={() => setView('settings')}
+            >
+              <Settings size={15} />
+              Settings
+            </button>
+          </nav>
+
+          <div className="top-bar-actions">
+            <span className={`sync-pill ${syncStatus}`} title={lastSyncedAt ? `Synced ${lastSyncedAt.toLocaleTimeString()}` : syncLabel}>
+              <span className="sync-dot" />
+              {syncLabel}
+            </span>
+            <button
+              type="button"
+              id="add-expense-desktop-btn"
+              className="btn btn-primary btn-sm btn-primary-desktop"
+              onClick={openNewExpense}
+            >
+              <Plus size={16} />
+              Add expense
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="main-content">
+        {mode === 'local' && (
+          <div className="banner banner-local">
+            <span>
+              <strong>Local mode:</strong> expenses are saved only in this browser.
+            </span>
+            <button type="button" className="btn btn-primary btn-sm" onClick={enterCloudMode}>
+              <Cloud size={14} />
+              Connect cloud sync
+            </button>
+          </div>
+        )}
+
+        {errorMessage && (
+          <div className="banner banner-error">
+            <span>{errorMessage}</span>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void fetchCloudExpenses()}>
+              Retry
+            </button>
+          </div>
+        )}
+
+        {view !== 'settings' && (
+          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 16 }}>
+            <div className="month-switcher" aria-label="Select month">
+              <button
+                type="button"
+                className="month-switcher-btn"
+                aria-label="Previous month"
+                onClick={() => setSelectedMonth((m) => shiftMonthKey(m, -1))}
+              >
+                <ChevronLeft size={17} />
+              </button>
+              <span className="month-switcher-label">{formatMonthLabel(selectedMonth)}</span>
+              <button
+                type="button"
+                className="month-switcher-btn"
+                aria-label="Next month"
+                disabled={selectedMonth >= currentMonthKey}
+                onClick={() => setSelectedMonth((m) => shiftMonthKey(m, 1))}
+              >
+                <ChevronRight size={17} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {view === 'overview' && (
+          <OverviewView
+            expenses={expenses}
+            selectedMonth={selectedMonth}
+            currency={settings.currency}
+            isDark={isDark}
+            isLocalMode={mode === 'local'}
+            onAddExpense={openNewExpense}
+            onEditExpense={openEditExpense}
+            onOpenCategory={handleOpenCategory}
+            onViewAllExpenses={() => {
+              setHistoryCategory('all')
+              setView('expenses')
+            }}
+            onLoadSampleData={() => {
+              loadSampleData()
+              notify('Loaded sample expenses.')
+            }}
+          />
+        )}
+
+        {view === 'expenses' && (
+          <ExpensesView
+            expenses={expenses}
+            selectedMonth={selectedMonth}
+            currency={settings.currency}
+            isDark={isDark}
+            initialCategory={historyCategory}
+            onCategoryChange={setHistoryCategory}
+            onAddExpense={openNewExpense}
+            onEditExpense={openEditExpense}
+          />
+        )}
+
+        {view === 'settings' && (
+          <SettingsView
+            settings={settings}
+            expenses={expenses}
+            mode={mode}
+            userEmail={user?.email ?? null}
+            config={config}
+            syncStatus={syncStatus}
+            lastSyncedAt={lastSyncedAt}
+            onUpdateSettings={handleUpdateSettings}
+            onRefreshSync={fetchCloudExpenses}
+            onImportExpenses={importExpenses}
+            onSignOut={signOut}
+            onEnterCloudMode={enterCloudMode}
+            onDisconnectConfig={disconnectSupabaseConfig}
+            onLoadSampleData={loadSampleData}
+            onClearLocalData={clearLocalData}
+            onNotify={notify}
+          />
+        )}
+      </main>
+
+      {/* Mobile Floating Add Button */}
+      {view !== 'settings' && (
+        <button
+          type="button"
+          id="add-expense-fab"
+          className="fab"
+          aria-label="Add expense"
+          onClick={openNewExpense}
+        >
+          <Plus size={26} strokeWidth={2.4} />
+        </button>
+      )}
+
+      {/* Mobile Bottom Navigation */}
+      <nav className="bottom-nav" aria-label="Primary mobile">
+        <button
+          type="button"
+          className={`bottom-nav-btn ${view === 'overview' ? 'active' : ''}`}
+          onClick={() => setView('overview')}
+        >
+          <LayoutDashboard size={20} />
+          <span>Overview</span>
+        </button>
+        <button
+          type="button"
+          className={`bottom-nav-btn ${view === 'expenses' ? 'active' : ''}`}
+          onClick={() => setView('expenses')}
+        >
+          <ListOrdered size={20} />
+          <span>Expenses</span>
+        </button>
+        <button
+          type="button"
+          className={`bottom-nav-btn ${view === 'settings' ? 'active' : ''}`}
+          onClick={() => setView('settings')}
+        >
+          <Settings size={20} />
+          <span>Settings</span>
+        </button>
+      </nav>
+
+      <ExpenseModal
+        open={modalOpen}
+        currency={settings.currency}
+        editing={editingExpense}
+        onClose={() => setModalOpen(false)}
+        onSave={handleSaveExpense}
+        onDelete={handleDeleteExpense}
+      />
+
+      {toast && (
+        <div className="toast" role="status" aria-live="polite">
+          <span>{toast}</span>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default App

@@ -1,0 +1,252 @@
+import { CATEGORY_MAP, CURRENCY_MAP, PAYMENT_METHOD_MAP } from '../constants'
+import type { CategoryId, CurrencyCode, Expense, ExpenseInput, PaymentMethod } from '../types'
+
+const VALID_CATEGORIES = new Set<string>(Object.keys(CATEGORY_MAP))
+const VALID_PAYMENTS = new Set<string>(Object.keys(PAYMENT_METHOD_MAP))
+
+export function formatCurrency(amount: number, currency: CurrencyCode, compact = false): string {
+  const meta = CURRENCY_MAP[currency] || CURRENCY_MAP.INR
+  const hasDecimals = !compact && Math.abs(amount % 1) > 0.001
+
+  return new Intl.NumberFormat(meta.locale, {
+    style: 'currency',
+    currency: meta.code,
+    notation: compact ? 'compact' : 'standard',
+    minimumFractionDigits: hasDecimals ? 2 : 0,
+    maximumFractionDigits: compact ? 1 : 2,
+  }).format(amount)
+}
+
+export function getTodayISO(): string {
+  const d = new Date()
+  return toLocalISODate(d)
+}
+
+export function toLocalISODate(date: Date): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+export function getMonthKey(isoDate: string): string {
+  return isoDate.slice(0, 7)
+}
+
+export function getCurrentMonthKey(): string {
+  return getMonthKey(getTodayISO())
+}
+
+export function shiftMonthKey(monthKey: string, delta: number): string {
+  const [y, m] = monthKey.split('-').map(Number)
+  const d = new Date(y, m - 1 + delta, 1)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+export function formatMonthLabel(monthKey: string, style: 'long' | 'short' = 'long'): string {
+  const [y, m] = monthKey.split('-').map(Number)
+  const d = new Date(y, m - 1, 1)
+  return d.toLocaleDateString('en-US', {
+    month: style,
+    year: style === 'long' ? 'numeric' : undefined,
+  })
+}
+
+export function getDaysInMonth(monthKey: string): number {
+  const [y, m] = monthKey.split('-').map(Number)
+  return new Date(y, m, 0).getDate()
+}
+
+export function addDays(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number)
+  const next = new Date(y, m - 1, d + days)
+  return toLocalISODate(next)
+}
+
+export function formatDateHeading(isoDate: string): string {
+  const today = getTodayISO()
+  if (isoDate === today) return 'Today'
+  if (isoDate === addDays(today, -1)) return 'Yesterday'
+
+  const [y, m, d] = isoDate.split('-').map(Number)
+  const date = new Date(y, m - 1, d)
+  const currentYear = new Date().getFullYear()
+
+  return date.toLocaleDateString('en-US', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: y !== currentYear ? 'numeric' : undefined,
+  })
+}
+
+export function formatShortDate(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-').map(Number)
+  const date = new Date(y, m - 1, d)
+  return date.toLocaleDateString('en-US', { day: 'numeric', month: 'short' })
+}
+
+function escapeCSVField(value: string | number): string {
+  const raw = String(value)
+  // Protect spreadsheets from formula injection
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw
+  if (/[",\n\r]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`
+  }
+  return safe
+}
+
+export function expensesToCSV(expenses: Expense[]): string {
+  const header = ['date', 'amount', 'category', 'payment_method', 'note'].join(',')
+  const lines = expenses
+    .slice()
+    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt))
+    .map((e) =>
+      [
+        escapeCSVField(e.date),
+        escapeCSVField(e.amount.toFixed(2)),
+        escapeCSVField(e.category),
+        escapeCSVField(e.paymentMethod),
+        escapeCSVField(e.note),
+      ].join(','),
+    )
+  return [header, ...lines].join('\n')
+}
+
+export function triggerDownload(content: string, filename: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  document.body.appendChild(anchor)
+  anchor.click()
+  document.body.removeChild(anchor)
+  URL.revokeObjectURL(url)
+}
+
+function parseCSVLine(line: string): string[] {
+  const result: string[] = []
+  let current = ''
+  let inQuotes = false
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        current += '"'
+        i++
+      } else if (ch === '"') {
+        inQuotes = false
+      } else {
+        current += ch
+      }
+    } else {
+      if (ch === '"') {
+        inQuotes = true
+      } else if (ch === ',') {
+        result.push(current)
+        current = ''
+      } else {
+        current += ch
+      }
+    }
+  }
+  result.push(current)
+  return result
+}
+
+function normalizeCategory(raw: string): CategoryId {
+  const cleaned = raw.trim().toLowerCase()
+  if (VALID_CATEGORIES.has(cleaned)) return cleaned as CategoryId
+  for (const meta of Object.values(CATEGORY_MAP)) {
+    if (meta.label.toLowerCase() === cleaned || meta.shortLabel.toLowerCase() === cleaned) {
+      return meta.id
+    }
+  }
+  return 'other'
+}
+
+function normalizePayment(raw: string): PaymentMethod {
+  const cleaned = raw.trim().toLowerCase()
+  if (VALID_PAYMENTS.has(cleaned)) return cleaned as PaymentMethod
+  if (cleaned.includes('bank') || cleaned.includes('transfer')) return 'bank'
+  if (cleaned.includes('card') || cleaned.includes('credit') || cleaned.includes('debit')) return 'card'
+  if (cleaned.includes('cash')) return 'cash'
+  return 'upi'
+}
+
+function sanitizeNote(raw: string): string {
+  const trimmed = raw.trim()
+  return trimmed.startsWith("'") && /^'[=+\-@]/.test(trimmed) ? trimmed.slice(1) : trimmed
+}
+
+export function parseImportedExpenses(rawText: string, filename: string): ExpenseInput[] {
+  const trimmed = rawText.trim()
+  if (!trimmed) return []
+
+  if (filename.toLowerCase().endsWith('.json') || trimmed.startsWith('[') || trimmed.startsWith('{')) {
+    const parsed = JSON.parse(trimmed) as unknown
+    const list = Array.isArray(parsed)
+      ? parsed
+      : typeof parsed === 'object' && parsed !== null && Array.isArray((parsed as { expenses?: unknown }).expenses)
+        ? (parsed as { expenses: unknown[] }).expenses
+        : []
+
+    return list
+      .map((item): ExpenseInput | null => {
+        if (!item || typeof item !== 'object') return null
+        const row = item as Record<string, unknown>
+        const amount = Number(row.amount)
+        if (!Number.isFinite(amount) || amount <= 0) return null
+        const dateStr = typeof row.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date)
+          ? row.date
+          : typeof row.expense_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.expense_date)
+            ? row.expense_date
+            : getTodayISO()
+
+        return {
+          amount: Math.round(amount * 100) / 100,
+          category: normalizeCategory(String(row.category ?? 'other')),
+          paymentMethod: normalizePayment(String(row.paymentMethod ?? row.payment_method ?? 'upi')),
+          note: sanitizeNote(String(row.note ?? '')),
+          date: dateStr,
+        }
+      })
+      .filter((x): x is ExpenseInput => x !== null)
+  }
+
+  // CSV parsing
+  const lines = trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0)
+  if (lines.length < 2) return []
+  const headers = parseCSVLine(lines[0]).map((h) => h.trim().toLowerCase())
+
+  const idxDate = headers.findIndex((h) => h === 'date' || h === 'expense_date')
+  const idxAmount = headers.findIndex((h) => h === 'amount')
+  const idxCategory = headers.findIndex((h) => h === 'category')
+  const idxPayment = headers.findIndex((h) => h === 'payment_method' || h === 'payment' || h === 'paymentmethod')
+  const idxNote = headers.findIndex((h) => h === 'note' || h === 'description')
+
+  if (idxAmount === -1) {
+    throw new Error('CSV must include an "amount" column.')
+  }
+
+  const imported: ExpenseInput[] = []
+  for (let i = 1; i < lines.length; i++) {
+    const cols = parseCSVLine(lines[i])
+    const amount = Number(cols[idxAmount])
+    if (!Number.isFinite(amount) || amount <= 0) continue
+
+    const rawDate = idxDate >= 0 ? (cols[idxDate] ?? '').trim() : ''
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : getTodayISO()
+
+    imported.push({
+      amount: Math.round(amount * 100) / 100,
+      category: normalizeCategory(idxCategory >= 0 ? (cols[idxCategory] ?? 'other') : 'other'),
+      paymentMethod: normalizePayment(idxPayment >= 0 ? (cols[idxPayment] ?? 'upi') : 'upi'),
+      note: sanitizeNote(idxNote >= 0 ? (cols[idxNote] ?? '') : ''),
+      date,
+    })
+  }
+  return imported
+}
