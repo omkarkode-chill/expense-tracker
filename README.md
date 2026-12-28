@@ -6,9 +6,9 @@ Your expense records are **never** stored in this GitHub repository. Everything 
 
 ## Features (MVP)
 
-- **Quick add & edit** expenses (amount, category, payment method — UPI/Card/Cash/Bank, date, note)
-- **Monthly & All-Time Overview** with total spend, month-over-month delta, daily average, category donut chart, and daily / 6-month trend bars
-- **Expenses Log** grouped by date with search, category chips, payment filter, and sorting
+- **Quick add & edit** expenses (amount, category, Need/Want tag, date, note)
+- **Monthly & All-Time Overview** with total spend, month-over-month delta, daily average, Needs vs Wants split, category donut chart, and daily / 6-month trend bars stacked by Needs & Wants
+- **Expenses Log** grouped by date with search, category chips, Need/Want filter, and sorting
 - **Cloud Sync** via Supabase Auth + Postgres RLS (plus a local-only browser mode to preview immediately)
 - **Data Ownership**: spreadsheet-safe CSV export, JSON backup export, and CSV/JSON import
 - **PWA Installable** on Android 16 (Chrome → Add to Home screen) with light & dark mode
@@ -19,7 +19,7 @@ Your expense records are **never** stored in this GitHub repository. Everything 
 
 ### 1. Create a free Supabase project
 1. Sign up at [supabase.com](https://supabase.com) and create a new project (choose the Mumbai `ap-south-1` region if closest to you).
-2. Open **SQL Editor → New query**, paste the contents of [`supabase/schema.sql`](./supabase/schema.sql), and click **Run**.
+2. Open **SQL Editor → New query**, paste the contents of [`supabase/schema.sql`](./supabase/schema.sql), and click **Run** *(safe to re-run when upgrading an existing database — it adds `spending_type` automatically)*.
 3. Copy your **Project URL** and **Publishable / Anon key** from **Project Settings → API**.
 
 ### 2. Connect Spendlog to Supabase (recommended: automatic on every device)

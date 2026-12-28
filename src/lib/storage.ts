@@ -15,7 +15,11 @@ export function loadLocalExpenses(): Expense[] {
     const raw = localStorage.getItem(EXPENSES_KEY)
     if (!raw) return []
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : []
+    if (!Array.isArray(parsed)) return []
+    return parsed.map((item) => ({
+      ...item,
+      spendingType: item?.spendingType === 'want' ? 'want' : 'need',
+    })) as Expense[]
   } catch {
     return []
   }

@@ -16,7 +16,7 @@ import { SettingsView } from './components/SettingsView'
 import { useExpenses } from './hooks/useExpenses'
 import { formatMonthLabel, getCurrentMonthKey, shiftMonthKey } from './lib/format'
 import { loadSettings, saveSettings } from './lib/storage'
-import type { AppSettings, AppView, CategoryId, Expense, ExpenseInput } from './types'
+import type { AppSettings, AppView, CategoryId, Expense, ExpenseInput, SpendingType } from './types'
 
 export function App() {
   const {
@@ -52,6 +52,7 @@ export function App() {
   const [view, setView] = useState<AppView>('overview')
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey())
   const [historyCategory, setHistoryCategory] = useState<CategoryId | 'all'>('all')
+  const [historySpendingType, setHistorySpendingType] = useState<SpendingType | 'all'>('all')
   const [modalOpen, setModalOpen] = useState(false)
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null)
   const [toast, setToast] = useState<string | null>(null)
@@ -111,7 +112,14 @@ export function App() {
   }
 
   function handleOpenCategory(category: CategoryId) {
+    setHistorySpendingType('all')
     setHistoryCategory(category)
+    setView('expenses')
+  }
+
+  function handleOpenSpendingType(spendingType: SpendingType) {
+    setHistoryCategory('all')
+    setHistorySpendingType(spendingType)
     setView('expenses')
   }
 
@@ -288,8 +296,10 @@ export function App() {
             onAddExpense={openNewExpense}
             onEditExpense={openEditExpense}
             onOpenCategory={handleOpenCategory}
+            onOpenSpendingType={handleOpenSpendingType}
             onViewAllExpenses={() => {
               setHistoryCategory('all')
+              setHistorySpendingType('all')
               setView('expenses')
             }}
             onLoadSampleData={() => {
@@ -306,7 +316,9 @@ export function App() {
             currency={settings.currency}
             isDark={isDark}
             initialCategory={historyCategory}
+            initialSpendingType={historySpendingType}
             onCategoryChange={setHistoryCategory}
+            onSpendingTypeChange={setHistorySpendingType}
             onAddExpense={openNewExpense}
             onEditExpense={openEditExpense}
           />

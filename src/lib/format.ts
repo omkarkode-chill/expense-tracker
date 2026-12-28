@@ -1,8 +1,7 @@
-import { CATEGORY_MAP, CURRENCY_MAP, PAYMENT_METHOD_MAP } from '../constants'
-import type { CategoryId, CurrencyCode, Expense, ExpenseInput, PaymentMethod } from '../types'
+import { CATEGORY_MAP, CURRENCY_MAP } from '../constants'
+import type { CategoryId, CurrencyCode, Expense, ExpenseInput, SpendingType } from '../types'
 
 const VALID_CATEGORIES = new Set<string>(Object.keys(CATEGORY_MAP))
-const VALID_PAYMENTS = new Set<string>(Object.keys(PAYMENT_METHOD_MAP))
 
 export function formatCurrency(amount: number, currency: CurrencyCode, compact = false): string {
   const meta = CURRENCY_MAP[currency] || CURRENCY_MAP.INR
@@ -97,7 +96,7 @@ function escapeCSVField(value: string | number): string {
 }
 
 export function expensesToCSV(expenses: Expense[]): string {
-  const header = ['date', 'amount', 'category', 'payment_method', 'note'].join(',')
+  const header = ['date', 'amount', 'category', 'spending_type', 'note'].join(',')
   const lines = expenses
     .slice()
     .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt))
@@ -106,7 +105,7 @@ export function expensesToCSV(expenses: Expense[]): string {
         escapeCSVField(e.date),
         escapeCSVField(e.amount.toFixed(2)),
         escapeCSVField(e.category),
-        escapeCSVField(e.paymentMethod),
+        escapeCSVField(e.spendingType),
         escapeCSVField(e.note),
       ].join(','),
     )
@@ -167,13 +166,18 @@ function normalizeCategory(raw: string): CategoryId {
   return 'other'
 }
 
-function normalizePayment(raw: string): PaymentMethod {
+function normalizeSpendingType(raw: string): SpendingType {
   const cleaned = raw.trim().toLowerCase()
-  if (VALID_PAYMENTS.has(cleaned)) return cleaned as PaymentMethod
-  if (cleaned.includes('bank') || cleaned.includes('transfer')) return 'bank'
-  if (cleaned.includes('card') || cleaned.includes('credit') || cleaned.includes('debit')) return 'card'
-  if (cleaned.includes('cash')) return 'cash'
-  return 'upi'
+  if (
+    cleaned === 'want' ||
+    cleaned === 'wants' ||
+    cleaned.includes('discretion') ||
+    cleaned.includes('optional') ||
+    cleaned.includes('extra')
+  ) {
+    return 'want'
+  }
+  return 'need'
 }
 
 function sanitizeNote(raw: string): string {
@@ -208,7 +212,9 @@ export function parseImportedExpenses(rawText: string, filename: string): Expens
         return {
           amount: Math.round(amount * 100) / 100,
           category: normalizeCategory(String(row.category ?? 'other')),
-          paymentMethod: normalizePayment(String(row.paymentMethod ?? row.payment_method ?? 'upi')),
+          spendingType: normalizeSpendingType(
+            String(row.spendingType ?? row.spending_type ?? row.type ?? row.need_want ?? 'need'),
+          ),
           note: sanitizeNote(String(row.note ?? '')),
           date: dateStr,
         }
@@ -224,7 +230,9 @@ export function parseImportedExpenses(rawText: string, filename: string): Expens
   const idxDate = headers.findIndex((h) => h === 'date' || h === 'expense_date')
   const idxAmount = headers.findIndex((h) => h === 'amount')
   const idxCategory = headers.findIndex((h) => h === 'category')
-  const idxPayment = headers.findIndex((h) => h === 'payment_method' || h === 'payment' || h === 'paymentmethod')
+  const idxSpendingType = headers.findIndex(
+    (h) => h === 'spending_type' || h === 'spendingtype' || h === 'type' || h === 'need_want',
+  )
   const idxNote = headers.findIndex((h) => h === 'note' || h === 'description')
 
   if (idxAmount === -1) {
@@ -243,7 +251,7 @@ export function parseImportedExpenses(rawText: string, filename: string): Expens
     imported.push({
       amount: Math.round(amount * 100) / 100,
       category: normalizeCategory(idxCategory >= 0 ? (cols[idxCategory] ?? 'other') : 'other'),
-      paymentMethod: normalizePayment(idxPayment >= 0 ? (cols[idxPayment] ?? 'upi') : 'upi'),
+      spendingType: normalizeSpendingType(idxSpendingType >= 0 ? (cols[idxSpendingType] ?? 'need') : 'need'),
       note: sanitizeNote(idxNote >= 0 ? (cols[idxNote] ?? '') : ''),
       date,
     })

@@ -10,11 +10,29 @@ create table if not exists public.expenses (
   amount numeric(12, 2) not null check (amount > 0),
   category text not null check (char_length(trim(category)) > 0),
   note text not null default '',
-  payment_method text not null default 'upi',
+  spending_type text not null default 'need' check (spending_type in ('need', 'want')),
   expense_date date not null default current_date,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Safe migration for existing databases created before Needs vs Wants
+alter table public.expenses
+  add column if not exists spending_type text not null default 'need';
+
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_constraint
+    where conname = 'expenses_spending_type_check'
+      and conrelid = 'public.expenses'::regclass
+  ) then
+    alter table public.expenses
+      add constraint expenses_spending_type_check check (spending_type in ('need', 'want'));
+  end if;
+end
+$$;
 
 -- 2. Helpful indexes for fast monthly queries and user scoping
 create index if not exists idx_expenses_user_date
@@ -22,6 +40,9 @@ create index if not exists idx_expenses_user_date
 
 create index if not exists idx_expenses_user_category
   on public.expenses (user_id, category);
+
+create index if not exists idx_expenses_user_spending_type
+  on public.expenses (user_id, spending_type);
 
 -- 3. Auto-update updated_at on row modification
 create or replace function public.set_updated_at()

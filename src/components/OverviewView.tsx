@@ -12,7 +12,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { CATEGORY_MAP, PAYMENT_METHODS, PAYMENT_METHOD_MAP } from '../constants'
+import { CATEGORY_MAP, SPENDING_TYPES, SPENDING_TYPE_MAP } from '../constants'
 import {
   formatCurrency,
   formatMonthLabel,
@@ -22,7 +22,7 @@ import {
   getMonthKey,
   shiftMonthKey,
 } from '../lib/format'
-import type { CategoryId, CurrencyCode, Expense, PaymentMethod } from '../types'
+import type { CategoryId, CurrencyCode, Expense, SpendingType } from '../types'
 import { CategoryIcon } from './CategoryIcon'
 
 interface OverviewViewProps {
@@ -34,6 +34,7 @@ interface OverviewViewProps {
   onAddExpense: () => void
   onEditExpense: (expense: Expense) => void
   onOpenCategory: (category: CategoryId) => void
+  onOpenSpendingType: (spendingType: SpendingType) => void
   onViewAllExpenses: () => void
   onLoadSampleData?: () => void
 }
@@ -47,6 +48,7 @@ export function OverviewView({
   onAddExpense,
   onEditExpense,
   onOpenCategory,
+  onOpenSpendingType,
   onViewAllExpenses,
   onLoadSampleData,
 }: OverviewViewProps) {
@@ -108,37 +110,48 @@ export function OverviewView({
 
   const topCategory = categoryBreakdown[0] ?? null
 
-  const paymentBreakdown = useMemo(() => {
-    const map = new Map<PaymentMethod, number>()
-    for (const e of scopedExpenses) {
-      map.set(e.paymentMethod, (map.get(e.paymentMethod) ?? 0) + e.amount)
+  const spendingBreakdown = useMemo(() => {
+    const totals: Record<SpendingType, { amount: number; count: number }> = {
+      need: { amount: 0, count: 0 },
+      want: { amount: 0, count: 0 },
     }
-    return PAYMENT_METHODS.map((pm) => {
-      const amount = map.get(pm.id) ?? 0
-      return {
-        id: pm.id,
-        label: pm.label,
-        amount,
-        pct: totalSpent > 0 ? Math.round((amount / totalSpent) * 100) : 0,
-      }
-    }).filter((row) => row.amount > 0)
+    for (const e of scopedExpenses) {
+      const key: SpendingType = e.spendingType === 'want' ? 'want' : 'need'
+      totals[key].amount += e.amount
+      totals[key].count += 1
+    }
+    const needPct = totalSpent > 0 ? Math.round((totals.need.amount / totalSpent) * 100) : 0
+    const wantPct = totalSpent > 0 ? Math.max(0, 100 - needPct) : 0
+    return SPENDING_TYPES.map((st) => ({
+      ...st,
+      amount: Math.round(totals[st.id].amount * 100) / 100,
+      count: totals[st.id].count,
+      pct: st.id === 'need' ? needPct : wantPct,
+    }))
   }, [scopedExpenses, totalSpent])
 
   const dailyChartData = useMemo(() => {
     const daysCount = getDaysInMonth(selectedMonth)
-    const totals = new Array<number>(daysCount).fill(0)
+    const buckets = Array.from({ length: daysCount }, () => ({ need: 0, want: 0 }))
     for (const e of expenses) {
       if (getMonthKey(e.date) !== selectedMonth) continue
       const dayNum = Number(e.date.slice(8, 10))
       if (dayNum >= 1 && dayNum <= daysCount) {
-        totals[dayNum - 1] += e.amount
+        const key: SpendingType = e.spendingType === 'want' ? 'want' : 'need'
+        buckets[dayNum - 1][key] += e.amount
       }
     }
-    return totals.map((amount, idx) => ({
-      label: String(idx + 1),
-      fullLabel: `${idx + 1} ${formatMonthLabel(selectedMonth, 'short')}`,
-      amount: Math.round(amount * 100) / 100,
-    }))
+    return buckets.map((b, idx) => {
+      const need = Math.round(b.need * 100) / 100
+      const want = Math.round(b.want * 100) / 100
+      return {
+        label: String(idx + 1),
+        fullLabel: `${idx + 1} ${formatMonthLabel(selectedMonth, 'short')}`,
+        need,
+        want,
+        amount: Math.round((need + want) * 100) / 100,
+      }
+    })
   }, [expenses, selectedMonth])
 
   const monthlyChartData = useMemo(() => {
@@ -147,20 +160,29 @@ export function OverviewView({
       keys.push(shiftMonthKey(selectedMonth, i))
     }
     return keys.map((key) => {
-      const amount = expenses
-        .filter((e) => getMonthKey(e.date) === key)
-        .reduce((sum, e) => sum + e.amount, 0)
+      let need = 0
+      let want = 0
+      for (const e of expenses) {
+        if (getMonthKey(e.date) !== key) continue
+        if (e.spendingType === 'want') want += e.amount
+        else need += e.amount
+      }
+      need = Math.round(need * 100) / 100
+      want = Math.round(want * 100) / 100
       return {
         label: formatMonthLabel(key, 'short'),
         fullLabel: formatMonthLabel(key, 'long'),
-        amount: Math.round(amount * 100) / 100,
+        need,
+        want,
+        amount: Math.round((need + want) * 100) / 100,
       }
     })
   }, [expenses, selectedMonth])
 
   const recentExpenses = scopedExpenses.slice(0, 5)
   const activeTrendData = trendMode === 'daily' && scope === 'month' ? dailyChartData : monthlyChartData
-  const accentBarColor = isDark ? '#2BA083' : '#0F5C4D'
+  const needColor = isDark ? SPENDING_TYPE_MAP.need.colorDark : SPENDING_TYPE_MAP.need.color
+  const wantColor = isDark ? SPENDING_TYPE_MAP.want.colorDark : SPENDING_TYPE_MAP.want.color
   const gridStroke = isDark ? 'rgba(238,241,239,0.08)' : 'rgba(22,27,24,0.07)'
   const axisColor = isDark ? '#76817B' : '#7A837E'
 
@@ -277,6 +299,57 @@ export function OverviewView({
         </section>
       ) : (
         <>
+          {/* Needs vs Wants summary */}
+          <section className="card needs-wants-card">
+            <div className="card-header" style={{ marginBottom: 14 }}>
+              <h2 className="card-title">Needs vs Wants</h2>
+              <span className="card-meta">Click to filter</span>
+            </div>
+
+            <div className="split-bar" role="img" aria-label={`Needs ${spendingBreakdown[0].pct}%, Wants ${spendingBreakdown[1].pct}%`}>
+              {spendingBreakdown.map((item) =>
+                item.amount > 0 ? (
+                  <div
+                    key={item.id}
+                    className={`split-bar-segment ${item.id}`}
+                    style={{
+                      width: `${item.pct}%`,
+                      background: isDark ? item.colorDark : item.color,
+                    }}
+                  />
+                ) : null,
+              )}
+            </div>
+
+            <div className="needs-wants-grid">
+              {spendingBreakdown.map((item) => {
+                const color = isDark ? item.colorDark : item.color
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="nw-stat-tile"
+                    onClick={() => onOpenSpendingType(item.id)}
+                  >
+                    <div className="nw-stat-top">
+                      <span className="nw-stat-label">
+                        <span className="category-dot" style={{ background: color }} />
+                        {item.label}
+                      </span>
+                      <span className="nw-stat-pct tabular" style={{ color }}>
+                        {item.pct}%
+                      </span>
+                    </div>
+                    <div className="nw-stat-value tabular">{formatCurrency(item.amount, currency)}</div>
+                    <div className="nw-stat-sub">
+                      {item.count} {item.count === 1 ? 'entry' : 'entries'} · {item.hint}
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          </section>
+
           {/* Charts Grid */}
           <section className="analysis-grid">
             <div className="card">
@@ -357,7 +430,7 @@ export function OverviewView({
             </div>
 
             <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
-              <div className="card-header">
+              <div className="card-header" style={{ marginBottom: 10 }}>
                 <h2 className="card-title">Spending trend</h2>
                 {scope === 'month' && (
                   <div className="scope-toggle" role="group" aria-label="Chart granularity">
@@ -377,6 +450,17 @@ export function OverviewView({
                     </button>
                   </div>
                 )}
+              </div>
+
+              <div className="chart-legend">
+                <span className="chart-legend-item">
+                  <span className="category-dot" style={{ background: needColor }} />
+                  Needs
+                </span>
+                <span className="chart-legend-item">
+                  <span className="category-dot" style={{ background: wantColor }} />
+                  Wants
+                </span>
               </div>
 
               <div className="chart-box" style={{ flex: 1, minHeight: 240 }}>
@@ -403,38 +487,45 @@ export function OverviewView({
                       cursor={{ fill: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(22,27,24,0.04)' }}
                       content={({ active, payload }) => {
                         if (!active || !payload?.length) return null
-                        const row = payload[0].payload as { fullLabel: string; amount: number }
+                        const row = payload[0].payload as {
+                          fullLabel: string
+                          amount: number
+                          need: number
+                          want: number
+                        }
                         return (
                           <div className="chart-tooltip">
                             <div className="chart-tooltip-label">{row.fullLabel}</div>
                             <div className="chart-tooltip-value tabular">
                               {formatCurrency(row.amount, currency)}
                             </div>
+                            {row.amount > 0 && (
+                              <div className="chart-tooltip-breakdown">
+                                <div className="chart-tooltip-row">
+                                  <span>
+                                    <span className="category-dot" style={{ background: needColor }} />
+                                    Needs
+                                  </span>
+                                  <span className="tabular">{formatCurrency(row.need, currency)}</span>
+                                </div>
+                                <div className="chart-tooltip-row">
+                                  <span>
+                                    <span className="category-dot" style={{ background: wantColor }} />
+                                    Wants
+                                  </span>
+                                  <span className="tabular">{formatCurrency(row.want, currency)}</span>
+                                </div>
+                              </div>
+                            )}
                           </div>
                         )
                       }}
                     />
-                    <Bar dataKey="amount" fill={accentBarColor} radius={[5, 5, 0, 0]} maxBarSize={38} />
+                    <Bar dataKey="need" stackId="spend" fill={needColor} maxBarSize={38} />
+                    <Bar dataKey="want" stackId="spend" fill={wantColor} radius={[4, 4, 0, 0]} maxBarSize={38} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
-
-              {paymentBreakdown.length > 0 && (
-                <div style={{ marginTop: 20 }}>
-                  <div className="card-meta" style={{ fontWeight: 700, marginBottom: 10 }}>
-                    Payment methods
-                  </div>
-                  <div className="payment-strip">
-                    {paymentBreakdown.map((pm) => (
-                      <div key={pm.id} className="payment-stat">
-                        <span className="payment-stat-label">{pm.label}</span>
-                        <span className="payment-stat-value tabular">{formatCurrency(pm.amount, currency)}</span>
-                        <span className="payment-stat-pct tabular">{pm.pct}% of spend</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           </section>
 
@@ -454,6 +545,7 @@ export function OverviewView({
             </div>
             {recentExpenses.map((expense) => {
               const cat = CATEGORY_MAP[expense.category] ?? CATEGORY_MAP.other
+              const st = SPENDING_TYPE_MAP[expense.spendingType] ?? SPENDING_TYPE_MAP.need
               return (
                 <button
                   key={expense.id}
@@ -475,7 +567,15 @@ export function OverviewView({
                     <div className="expense-meta">
                       <span>{cat.shortLabel}</span>
                       <span>·</span>
-                      <span>{PAYMENT_METHOD_MAP[expense.paymentMethod] ?? expense.paymentMethod}</span>
+                      <span
+                        className="type-badge"
+                        style={{
+                          background: isDark ? st.tintDark : st.tintLight,
+                          color: isDark ? st.colorDark : st.color,
+                        }}
+                      >
+                        {st.shortLabel}
+                      </span>
                       <span>·</span>
                       <span>{formatShortDate(expense.date)}</span>
                     </div>
