@@ -8,7 +8,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CURRENCIES } from '../constants'
 import {
   expensesToCSV,
@@ -65,6 +65,12 @@ export function SettingsView({
   const fileRef = useRef<HTMLInputElement | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
   const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (!confirmClear) return
+    const timer = window.setTimeout(() => setConfirmClear(false), 4000)
+    return () => window.clearTimeout(timer)
+  }, [confirmClear])
 
   function handleExportCSV() {
     if (expenses.length === 0) {

@@ -17,8 +17,8 @@ import { CATEGORY_MAP, SPENDING_TYPE_MAP } from './constants'
 import { useExpenses } from './hooks/useExpenses'
 import {
   formatMonthLabel,
-  getCurrentMonthKey,
-  getCurrentYearKey,
+  getMonthKey,
+  getTodayISO,
   getYearKey,
   shiftMonthKey,
   shiftYearInMonthKey,
@@ -59,7 +59,8 @@ export function App() {
   )
   const [view, setView] = useState<AppView>('overview')
   const [scope, setScope] = useState<TimeScope>('month')
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey())
+  const [todayISO, setTodayISO] = useState<string>(() => getTodayISO())
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => getMonthKey(getTodayISO()))
   const [historyCategory, setHistoryCategory] = useState<CategoryId | 'all'>('all')
   const [historySpendingType, setHistorySpendingType] = useState<SpendingType | 'all'>('all')
   const [historyQuery, setHistoryQuery] = useState('')
@@ -67,10 +68,43 @@ export function App() {
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null)
   const [toast, setToast] = useState<string | null>(null)
 
-  const currentMonthKey = getCurrentMonthKey()
-  const currentYearKey = getCurrentYearKey()
+  const currentMonthKey = getMonthKey(todayISO)
   const selectedYearKey = getYearKey(selectedMonth)
   const isDark = settings.theme === 'dark' || (settings.theme === 'system' && systemDark)
+
+  const maxMonthKey = useMemo(() => {
+    let max = currentMonthKey
+    for (const e of expenses) {
+      const m = getMonthKey(e.date)
+      if (m > max) max = m
+    }
+    return max
+  }, [expenses, currentMonthKey])
+  const maxYearKey = getYearKey(maxMonthKey)
+
+  useEffect(() => {
+    const syncToday = () => {
+      const next = getTodayISO()
+      setTodayISO((prev) => (prev === next ? prev : next))
+    }
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncToday()
+      }
+    }
+
+    const now = new Date()
+    const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1)
+    const msUntilMidnight = Math.max(1000, nextMidnight.getTime() - now.getTime())
+    const timer = window.setTimeout(syncToday, msUntilMidnight)
+
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [todayISO])
 
   const hasFilters = Boolean(
     historyQuery.trim() || historyCategory !== 'all' || historySpendingType !== 'all',
@@ -104,6 +138,19 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = isDark ? 'dark' : 'light'
+    const themeColor = isDark ? '#101413' : '#0F5C4D'
+    const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')
+    if (metas.length === 0) {
+      const meta = document.createElement('meta')
+      meta.name = 'theme-color'
+      meta.content = themeColor
+      document.head.appendChild(meta)
+    } else {
+      metas.forEach((meta) => {
+        meta.removeAttribute('media')
+        meta.content = themeColor
+      })
+    }
   }, [isDark])
 
   const notify = useCallback((message: string) => {
@@ -309,7 +356,7 @@ export function App() {
                 aria-label={scope === 'month' ? 'Previous month' : 'Previous year'}
                 onClick={() =>
                   setSelectedMonth((m) =>
-                    scope === 'month' ? shiftMonthKey(m, -1) : shiftYearInMonthKey(m, -1, currentMonthKey),
+                    scope === 'month' ? shiftMonthKey(m, -1) : shiftYearInMonthKey(m, -1, maxMonthKey),
                   )
                 }
               >
@@ -322,10 +369,10 @@ export function App() {
                 type="button"
                 className="month-switcher-btn"
                 aria-label={scope === 'month' ? 'Next month' : 'Next year'}
-                disabled={scope === 'month' ? selectedMonth >= currentMonthKey : selectedYearKey >= currentYearKey}
+                disabled={scope === 'month' ? selectedMonth >= maxMonthKey : selectedYearKey >= maxYearKey}
                 onClick={() =>
                   setSelectedMonth((m) =>
-                    scope === 'month' ? shiftMonthKey(m, 1) : shiftYearInMonthKey(m, 1, currentMonthKey),
+                    scope === 'month' ? shiftMonthKey(m, 1) : shiftYearInMonthKey(m, 1, maxMonthKey),
                   )
                 }
               >
@@ -339,6 +386,7 @@ export function App() {
           <OverviewView
             expenses={filteredExpenses}
             totalExpenseCount={expenses.length}
+            todayISO={todayISO}
             selectedMonth={selectedMonth}
             scope={scope}
             onScopeChange={setScope}

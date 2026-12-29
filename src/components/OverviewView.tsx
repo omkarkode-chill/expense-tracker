@@ -7,6 +7,7 @@ import {
   Cell,
   Pie,
   PieChart,
+  Rectangle,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -17,8 +18,6 @@ import {
   formatCurrency,
   formatMonthLabel,
   formatShortDate,
-  getCurrentMonthKey,
-  getCurrentYearKey,
   getDaysInMonth,
   getMonthKey,
   getYearKey,
@@ -30,6 +29,7 @@ import { CategoryIcon } from './CategoryIcon'
 interface OverviewViewProps {
   expenses: Expense[]
   totalExpenseCount: number
+  todayISO: string
   selectedMonth: string
   scope: TimeScope
   onScopeChange: (scope: TimeScope) => void
@@ -52,6 +52,7 @@ interface OverviewViewProps {
 export function OverviewView({
   expenses,
   totalExpenseCount,
+  todayISO,
   selectedMonth,
   scope,
   onScopeChange,
@@ -71,11 +72,11 @@ export function OverviewView({
   onLoadSampleData,
 }: OverviewViewProps) {
   const [trendMode, setTrendMode] = useState<'daily' | 'monthly'>('daily')
-  const [todayDay] = useState(() => new Date().getDate())
+  const todayDay = Number(todayISO.slice(8, 10))
+  const currentMonth = getMonthKey(todayISO)
+  const currentYear = getYearKey(todayISO)
   const selectedYear = getYearKey(selectedMonth)
   const prevYear = String(Number(selectedYear) - 1)
-  const currentMonth = getCurrentMonthKey()
-  const currentYear = getCurrentYearKey()
 
   const scopedExpenses = useMemo(() => {
     if (scope === 'year') {
@@ -86,17 +87,59 @@ export function OverviewView({
 
   const prevMonthKey = useMemo(() => shiftMonthKey(selectedMonth, -1), [selectedMonth])
 
-  const prevPeriodTotal = useMemo(() => {
+  const prevComparison = useMemo(() => {
     if (scope === 'year') {
-      return expenses
+      const isCurrentYear = selectedYear === currentYear
+      if (isCurrentYear) {
+        const mm = todayISO.slice(5, 7)
+        const prevMonthInYear = `${prevYear}-${mm}`
+        const clampedDay = Math.min(todayDay, getDaysInMonth(prevMonthInYear))
+        const cutoffISO = `${prevMonthInYear}-${String(clampedDay).padStart(2, '0')}`
+        const total = expenses
+          .filter((e) => getYearKey(e.date) === prevYear && e.date <= cutoffISO)
+          .reduce((sum, e) => sum + e.amount, 0)
+        return {
+          total,
+          badgeLabel: `${prevYear} YTD`,
+          footLabel: `Same period in ${prevYear}`,
+        }
+      }
+      const total = expenses
         .filter((e) => getYearKey(e.date) === prevYear)
         .reduce((sum, e) => sum + e.amount, 0)
+      return {
+        total,
+        badgeLabel: prevYear,
+        footLabel: `In ${prevYear}`,
+      }
     }
-    return expenses
+
+    const prevShort = formatMonthLabel(prevMonthKey, 'short')
+    const prevDays = getDaysInMonth(prevMonthKey)
+    if (selectedMonth === currentMonth && todayDay < prevDays) {
+      const cutoffISO = `${prevMonthKey}-${String(todayDay).padStart(2, '0')}`
+      const total = expenses
+        .filter((e) => getMonthKey(e.date) === prevMonthKey && e.date <= cutoffISO)
+        .reduce((sum, e) => sum + e.amount, 0)
+      const rangeText = todayDay === 1 ? `${prevShort} 1` : `${prevShort} 1–${todayDay}`
+      return {
+        total,
+        badgeLabel: rangeText,
+        footLabel: rangeText,
+      }
+    }
+
+    const total = expenses
       .filter((e) => getMonthKey(e.date) === prevMonthKey)
       .reduce((sum, e) => sum + e.amount, 0)
-  }, [expenses, prevMonthKey, prevYear, scope])
+    return {
+      total,
+      badgeLabel: prevShort,
+      footLabel: 'Last month',
+    }
+  }, [expenses, prevMonthKey, prevYear, scope, selectedMonth, selectedYear, currentMonth, currentYear, todayISO, todayDay])
 
+  const prevPeriodTotal = prevComparison.total
   const totalSpent = useMemo(() => scopedExpenses.reduce((sum, e) => sum + e.amount, 0), [scopedExpenses])
 
   const averageMetric = useMemo(() => {
@@ -301,8 +344,7 @@ export function OverviewView({
             {periodDelta !== null && (
               <span className="delta-badge">
                 {periodDelta <= 0 ? <ArrowDownRight size={13} /> : <ArrowUpRight size={13} />}
-                {Math.abs(Math.round(periodDelta))}% vs{' '}
-                {scope === 'month' ? formatMonthLabel(prevMonthKey, 'short') : prevYear}
+                {Math.abs(Math.round(periodDelta))}% vs {prevComparison.badgeLabel}
               </span>
             )}
           </div>
@@ -313,7 +355,7 @@ export function OverviewView({
             </span>
             {prevPeriodTotal > 0 && (
               <span style={{ opacity: 0.78 }}>
-                · {scope === 'month' ? 'Last month' : `In ${prevYear}`} {formatCurrency(prevPeriodTotal, currency)}
+                · {prevComparison.footLabel} {formatCurrency(prevPeriodTotal, currency)}
               </span>
             )}
           </div>
@@ -622,8 +664,28 @@ export function OverviewView({
                       dataKey="need"
                       stackId="spend"
                       fill={needColor}
-                      radius={activeSpendingType === 'need' ? [4, 4, 0, 0] : [0, 0, 0, 0]}
                       maxBarSize={38}
+                      shape={(barProps) => {
+                        const { x, y, width, height, fill, payload } = barProps as {
+                          x?: number
+                          y?: number
+                          width?: number
+                          height?: number
+                          fill?: string
+                          payload?: { want?: number }
+                        }
+                        const roundTop = (payload?.want ?? 0) <= 0
+                        return (
+                          <Rectangle
+                            x={x}
+                            y={y}
+                            width={width}
+                            height={height}
+                            fill={fill}
+                            radius={roundTop ? [4, 4, 0, 0] : [0, 0, 0, 0]}
+                          />
+                        )
+                      }}
                     />
                     <Bar dataKey="want" stackId="spend" fill={wantColor} radius={[4, 4, 0, 0]} maxBarSize={38} />
                   </BarChart>

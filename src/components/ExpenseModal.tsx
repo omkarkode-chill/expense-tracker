@@ -54,6 +54,12 @@ function ExpenseModalContent({
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  useEffect(() => {
+    if (!confirmDelete) return
+    const timer = window.setTimeout(() => setConfirmDelete(false), 4000)
+    return () => window.clearTimeout(timer)
+  }, [confirmDelete])
+
   const symbol = CURRENCY_MAP[currency]?.symbol ?? '₹'
 
   async function handleSubmit(e: React.FormEvent) {
