@@ -36,6 +36,20 @@ export function getCurrentMonthKey(): string {
   return getMonthKey(getTodayISO())
 }
 
+export function getYearKey(isoDateOrMonth: string): string {
+  return isoDateOrMonth.slice(0, 4)
+}
+
+export function getCurrentYearKey(): string {
+  return getYearKey(getTodayISO())
+}
+
+export function shiftYearInMonthKey(monthKey: string, delta: number, maxMonthKey: string): string {
+  const [y, m] = monthKey.split('-').map(Number)
+  const shifted = `${y + delta}-${String(m).padStart(2, '0')}`
+  return shifted > maxMonthKey ? maxMonthKey : shifted
+}
+
 export function shiftMonthKey(monthKey: string, delta: number): string {
   const [y, m] = monthKey.split('-').map(Number)
   const d = new Date(y, m - 1 + delta, 1)

@@ -7,7 +7,7 @@ Your expense records are **never** stored in this GitHub repository. Everything 
 ## Features (MVP)
 
 - **Quick add & edit** expenses (amount, category, Need/Want tag, date, note)
-- **Monthly & All-Time Overview** with total spend, month-over-month delta, daily average, Needs vs Wants split, category donut chart, and daily / 6-month trend bars stacked by Needs & Wants
+- **Monthly & Yearly Overview** with total spend, period-over-period delta, daily/monthly average, Needs vs Wants split, category donut chart, and stacked daily / 12-month trend bars
 - **Expenses Log** grouped by date with search, category chips, Need/Want filter, and sorting
 - **Cloud Sync** via Supabase Auth + Postgres RLS (plus a local-only browser mode to preview immediately)
 - **Data Ownership**: spreadsheet-safe CSV export, JSON backup export, and CSV/JSON import
