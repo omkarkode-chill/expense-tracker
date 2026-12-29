@@ -1,7 +1,7 @@
 import { ShieldCheck, Sparkles, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { CATEGORIES, CURRENCY_MAP, SPENDING_TYPES } from '../constants'
-import { getTodayISO } from '../lib/format'
+import { CATEGORIES, CURRENCY_MAP, MAX_EXPENSE_AMOUNT, SPENDING_TYPES } from '../constants'
+import { getTodayISO, isValidCalendarDate } from '../lib/format'
 import type { CategoryId, CurrencyCode, Expense, ExpenseInput, SpendingType } from '../types'
 import { CategoryIcon } from './CategoryIcon'
 
@@ -61,11 +61,16 @@ function ExpenseModalContent({
     setError(null)
 
     const parsed = Number(amount)
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      setError('Enter a valid amount greater than 0.')
+    const rounded = Math.round(parsed * 100) / 100
+    if (!Number.isFinite(parsed) || rounded <= 0) {
+      setError('Enter a valid amount of at least 0.01.')
       return
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    if (rounded > MAX_EXPENSE_AMOUNT) {
+      setError('Amount is too large (max 9,999,999,999.99).')
+      return
+    }
+    if (!isValidCalendarDate(date)) {
       setError('Pick a valid expense date.')
       return
     }
@@ -137,6 +142,7 @@ function ExpenseModalContent({
               inputMode="decimal"
               step="0.01"
               min="0.01"
+              max={MAX_EXPENSE_AMOUNT}
               placeholder="0"
               className="amount-input tabular"
               value={amount}

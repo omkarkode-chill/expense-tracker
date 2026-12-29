@@ -10,12 +10,16 @@ import {
 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { CURRENCIES } from '../constants'
-import { expensesToCSV, parseImportedExpenses, triggerDownload } from '../lib/format'
+import {
+  expensesToCSV,
+  parseImportedExpensesDetailed,
+  triggerDownload,
+  type ImportedExpenseRow,
+} from '../lib/format'
 import type {
   AppSettings,
   CurrencyCode,
   Expense,
-  ExpenseInput,
   SupabaseConfig,
   SyncStatus,
   ThemeMode,
@@ -31,7 +35,7 @@ interface SettingsViewProps {
   lastSyncedAt: Date | null
   onUpdateSettings: (next: AppSettings) => void
   onRefreshSync: () => Promise<void>
-  onImportExpenses: (rows: ExpenseInput[]) => Promise<number>
+  onImportExpenses: (rows: ImportedExpenseRow[]) => Promise<{ added: number; duplicatesSkipped: number }>
   onSignOut: () => Promise<void>
   onEnterCloudMode: () => void
   onDisconnectConfig: () => Promise<void>
@@ -91,13 +95,27 @@ export function SettingsView({
     setBusy(true)
     try {
       const text = await file.text()
-      const rows = parseImportedExpenses(text, file.name)
+      const { rows, skippedCount, adjustedDateCount } = parseImportedExpensesDetailed(text, file.name)
       if (rows.length === 0) {
-        onNotify('No valid expense rows found in that file.')
+        onNotify(
+          skippedCount > 0
+            ? `No valid rows found (${skippedCount} invalid skipped).`
+            : 'No valid expense rows found in that file.',
+        )
         return
       }
-      const added = await onImportExpenses(rows)
-      onNotify(`Imported ${added} expenses.`)
+      const { added, duplicatesSkipped } = await onImportExpenses(rows)
+      const notes: string[] = []
+      if (duplicatesSkipped > 0) notes.push(`${duplicatesSkipped} duplicate${duplicatesSkipped === 1 ? '' : 's'} skipped`)
+      if (skippedCount > 0) notes.push(`${skippedCount} invalid skipped`)
+      if (adjustedDateCount > 0) notes.push(`${adjustedDateCount} date${adjustedDateCount === 1 ? '' : 's'} set to today`)
+
+      if (added === 0 && duplicatesSkipped > 0) {
+        onNotify(`All ${duplicatesSkipped} row${duplicatesSkipped === 1 ? '' : 's'} already imported.`)
+      } else {
+        const suffix = notes.length > 0 ? ` (${notes.join(', ')})` : ''
+        onNotify(`Imported ${added} expense${added === 1 ? '' : 's'}${suffix}.`)
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not import file.')
     } finally {

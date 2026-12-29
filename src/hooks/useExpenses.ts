@@ -1,5 +1,7 @@
 import type { User } from '@supabase/supabase-js'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { MAX_EXPENSE_AMOUNT } from '../constants'
+import type { ImportedExpenseRow } from '../lib/format'
 import { createSampleExpenses } from '../lib/sampleData'
 import {
   clearManualSupabaseConfig,
@@ -11,6 +13,9 @@ import {
 } from '../lib/storage'
 import { getActiveSupabaseConfig, getSupabaseClient } from '../lib/supabase'
 import type { CategoryId, Expense, ExpenseInput, SpendingType, SupabaseConfig, SyncStatus } from '../types'
+
+const CLOUD_PAGE_SIZE = 1000
+const IMPORT_CHUNK_SIZE = 250
 
 interface DbExpenseRow {
   id: string
@@ -47,48 +52,61 @@ function sortExpenses(list: Expense[]): Expense[] {
   })
 }
 
+function expenseFingerprint(row: Pick<ExpenseInput, 'date' | 'amount' | 'category' | 'spendingType' | 'note'>): string {
+  const rounded = Math.round(row.amount * 100) / 100
+  return `${row.date}|${rounded.toFixed(2)}|${row.category}|${row.spendingType}|${row.note.trim().toLowerCase()}`
+}
+
+function getInitialMode(): 'cloud' | 'local' {
+  const preferred = loadPreferredMode()
+  if (preferred === 'local') return 'local'
+  return 'cloud'
+}
+
 export function useExpenses() {
   const [config, setConfig] = useState<SupabaseConfig | null>(() => getActiveSupabaseConfig())
-  const [mode, setMode] = useState<'cloud' | 'local'>(() => {
-    const cfg = getActiveSupabaseConfig()
-    if (!cfg) return loadPreferredMode()
-    return 'cloud'
-  })
+  const [mode, setMode] = useState<'cloud' | 'local'>(() => getInitialMode())
   const [user, setUser] = useState<User | null>(null)
-  const [authReady, setAuthReady] = useState<boolean>(() => !getActiveSupabaseConfig())
+  const [authReady, setAuthReady] = useState<boolean>(
+    () => !getActiveSupabaseConfig() || getInitialMode() === 'local',
+  )
   const [expenses, setExpenses] = useState<Expense[]>(() => {
-    const cfg = getActiveSupabaseConfig()
-    if (!cfg && loadPreferredMode() === 'local') {
+    if (getInitialMode() === 'local') {
       return sortExpenses(loadLocalExpenses())
     }
     return []
   })
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => {
-    const cfg = getActiveSupabaseConfig()
-    return !cfg && loadPreferredMode() === 'local' ? 'local' : 'offline'
-  })
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
+    getInitialMode() === 'local' ? 'local' : 'offline',
+  )
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
+  const expensesRef = useRef<Expense[]>(expenses)
+  useEffect(() => {
+    expensesRef.current = expenses
+  }, [expenses])
+
+  const setExpensesSynced = useCallback((next: Expense[]) => {
+    const sorted = sortExpenses(next)
+    expensesRef.current = sorted
+    setExpenses(sorted)
+  }, [])
+
+  const commitLocalExpenses = useCallback((next: Expense[]) => {
+    const sorted = sortExpenses(next)
+    if (!saveLocalExpenses(sorted)) {
+      const msg = 'Could not save to browser storage. Storage may be full or disabled.'
+      setErrorMessage(msg)
+      throw new Error(msg)
+    }
+    expensesRef.current = sorted
+    setExpenses(sorted)
+  }, [])
+
   const supabase = useMemo(() => getSupabaseClient(config), [config])
 
-  // Watch online/offline connectivity
-  useEffect(() => {
-    const onOffline = () => {
-      if (mode === 'cloud' && user) setSyncStatus('offline')
-    }
-    const onOnline = () => {
-      if (mode === 'cloud' && user) setSyncStatus('synced')
-    }
-    window.addEventListener('offline', onOffline)
-    window.addEventListener('online', onOnline)
-    return () => {
-      window.removeEventListener('offline', onOffline)
-      window.removeEventListener('online', onOnline)
-    }
-  }, [mode, user])
-
-  // Keep Supabase auth session in sync
+  // Keep Supabase auth session in sync without hijacking explicit local mode on reload
   useEffect(() => {
     if (!supabase) return
 
@@ -112,10 +130,10 @@ export function useExpenses() {
         setAuthReady(true)
       })
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
       if (!active) return
       setUser(session?.user ?? null)
-      if (session?.user) {
+      if (event === 'SIGNED_IN' && session?.user) {
         setMode('cloud')
         savePreferredMode('cloud')
       }
@@ -137,23 +155,55 @@ export function useExpenses() {
     setSyncStatus('syncing')
     setErrorMessage(null)
 
-    const { data, error } = await supabase
-      .from('expenses')
-      .select('id, user_id, amount, category, note, spending_type, expense_date, created_at, updated_at')
-      .order('expense_date', { ascending: false })
-      .order('created_at', { ascending: false })
+    const allRows: DbExpenseRow[] = []
+    let from = 0
 
-    if (error) {
-      setSyncStatus('error')
-      setErrorMessage(error.message)
-      return
+    while (true) {
+      const { data, error } = await supabase
+        .from('expenses')
+        .select('id, user_id, amount, category, note, spending_type, expense_date, created_at, updated_at')
+        .order('expense_date', { ascending: false })
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, from + CLOUD_PAGE_SIZE - 1)
+
+      if (error) {
+        setSyncStatus('error')
+        setErrorMessage(error.message)
+        return
+      }
+
+      const page = (data ?? []) as DbExpenseRow[]
+      allRows.push(...page)
+
+      if (page.length < CLOUD_PAGE_SIZE) {
+        break
+      }
+      from += CLOUD_PAGE_SIZE
     }
 
-    const mapped = sortExpenses((data as DbExpenseRow[]).map(rowToExpense))
-    setExpenses(mapped)
+    setExpensesSynced(allRows.map(rowToExpense))
     setSyncStatus('synced')
     setLastSyncedAt(new Date())
-  }, [supabase, user])
+  }, [supabase, user, setExpensesSynced])
+
+  // Watch online/offline connectivity and re-sync when coming back online
+  useEffect(() => {
+    const onOffline = () => {
+      if (mode === 'cloud' && user) setSyncStatus('offline')
+    }
+    const onOnline = () => {
+      if (mode === 'cloud' && user) {
+        void fetchCloudExpenses()
+      }
+    }
+    window.addEventListener('offline', onOffline)
+    window.addEventListener('online', onOnline)
+    return () => {
+      window.removeEventListener('offline', onOffline)
+      window.removeEventListener('online', onOnline)
+    }
+  }, [mode, user, fetchCloudExpenses])
 
   // Refresh cloud expenses when user signs in
   useEffect(() => {
@@ -192,10 +242,11 @@ export function useExpenses() {
       await supabase.auth.signOut()
     }
     setUser(null)
-    setExpenses([])
+    setExpensesSynced([])
+    setSyncStatus('offline')
     setLastSyncedAt(null)
     setErrorMessage(null)
-  }, [supabase])
+  }, [supabase, setExpensesSynced])
 
   const saveSupabaseConnection = useCallback((url: string, anonKey: string) => {
     const trimmedUrl = url.trim().replace(/\/+$/, '')
@@ -219,29 +270,38 @@ export function useExpenses() {
     }
     clearManualSupabaseConfig()
     setUser(null)
+    setExpensesSynced([])
+    setSyncStatus('offline')
+    setLastSyncedAt(null)
     setConfig(getActiveSupabaseConfig())
-  }, [supabase])
+  }, [supabase, setExpensesSynced])
 
   const enterLocalMode = useCallback(() => {
     setMode('local')
     savePreferredMode('local')
     setErrorMessage(null)
-    setExpenses(sortExpenses(loadLocalExpenses()))
+    setExpensesSynced(loadLocalExpenses())
     setSyncStatus('local')
-  }, [])
+  }, [setExpensesSynced])
 
   const enterCloudMode = useCallback(() => {
     setMode('cloud')
     savePreferredMode('cloud')
+    setSyncStatus('offline')
   }, [])
 
   const addExpense = useCallback(
     async (input: ExpenseInput): Promise<Expense> => {
+      const roundedAmount = Math.round(input.amount * 100) / 100
+      if (!Number.isFinite(roundedAmount) || roundedAmount <= 0 || roundedAmount > MAX_EXPENSE_AMOUNT) {
+        throw new Error('Enter a valid amount between 0.01 and 9,999,999,999.99.')
+      }
+
       if (mode === 'local') {
         const now = new Date().toISOString()
         const entry: Expense = {
           id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `local-${Date.now()}`,
-          amount: Math.round(input.amount * 100) / 100,
+          amount: roundedAmount,
           category: input.category,
           note: input.note.trim(),
           spendingType: input.spendingType,
@@ -249,11 +309,8 @@ export function useExpenses() {
           createdAt: now,
           updatedAt: now,
         }
-        setExpenses((prev) => {
-          const next = sortExpenses([entry, ...prev])
-          saveLocalExpenses(next)
-          return next
-        })
+        commitLocalExpenses([entry, ...expensesRef.current])
+        setErrorMessage(null)
         return entry
       }
 
@@ -268,7 +325,7 @@ export function useExpenses() {
         .from('expenses')
         .insert({
           user_id: user.id,
-          amount: Math.round(input.amount * 100) / 100,
+          amount: roundedAmount,
           category: input.category,
           note: input.note.trim(),
           spending_type: input.spendingType,
@@ -284,39 +341,37 @@ export function useExpenses() {
       }
 
       const created = rowToExpense(data as DbExpenseRow)
-      setExpenses((prev) => sortExpenses([created, ...prev]))
+      setExpensesSynced([created, ...expensesRef.current])
       setSyncStatus('synced')
       setLastSyncedAt(new Date())
       return created
     },
-    [mode, supabase, user],
+    [mode, supabase, user, commitLocalExpenses, setExpensesSynced],
   )
 
   const updateExpense = useCallback(
     async (id: string, input: ExpenseInput): Promise<Expense> => {
+      const roundedAmount = Math.round(input.amount * 100) / 100
+      if (!Number.isFinite(roundedAmount) || roundedAmount <= 0 || roundedAmount > MAX_EXPENSE_AMOUNT) {
+        throw new Error('Enter a valid amount between 0.01 and 9,999,999,999.99.')
+      }
+
       if (mode === 'local') {
+        const existing = expensesRef.current.find((item) => item.id === id)
+        if (!existing) throw new Error('Expense not found.')
         const now = new Date().toISOString()
-        let updatedEntry: Expense | null = null
-        setExpenses((prev) => {
-          const next = sortExpenses(
-            prev.map((item) => {
-              if (item.id !== id) return item
-              updatedEntry = {
-                ...item,
-                amount: Math.round(input.amount * 100) / 100,
-                category: input.category,
-                note: input.note.trim(),
-                spendingType: input.spendingType,
-                date: input.date,
-                updatedAt: now,
-              }
-              return updatedEntry
-            }),
-          )
-          saveLocalExpenses(next)
-          return next
-        })
-        if (!updatedEntry) throw new Error('Expense not found.')
+        const updatedEntry: Expense = {
+          ...existing,
+          amount: roundedAmount,
+          category: input.category,
+          note: input.note.trim(),
+          spendingType: input.spendingType,
+          date: input.date,
+          updatedAt: now,
+        }
+        const next = expensesRef.current.map((item) => (item.id === id ? updatedEntry : item))
+        commitLocalExpenses(next)
+        setErrorMessage(null)
         return updatedEntry
       }
 
@@ -330,7 +385,7 @@ export function useExpenses() {
       const { data, error } = await supabase
         .from('expenses')
         .update({
-          amount: Math.round(input.amount * 100) / 100,
+          amount: roundedAmount,
           category: input.category,
           note: input.note.trim(),
           spending_type: input.spendingType,
@@ -347,22 +402,19 @@ export function useExpenses() {
       }
 
       const updated = rowToExpense(data as DbExpenseRow)
-      setExpenses((prev) => sortExpenses(prev.map((item) => (item.id === id ? updated : item))))
+      setExpensesSynced(expensesRef.current.map((item) => (item.id === id ? updated : item)))
       setSyncStatus('synced')
       setLastSyncedAt(new Date())
       return updated
     },
-    [mode, supabase, user],
+    [mode, supabase, user, commitLocalExpenses, setExpensesSynced],
   )
 
   const deleteExpense = useCallback(
     async (id: string): Promise<void> => {
       if (mode === 'local') {
-        setExpenses((prev) => {
-          const next = prev.filter((item) => item.id !== id)
-          saveLocalExpenses(next)
-          return next
-        })
+        commitLocalExpenses(expensesRef.current.filter((item) => item.id !== id))
+        setErrorMessage(null)
         return
       }
 
@@ -380,38 +432,76 @@ export function useExpenses() {
         throw error
       }
 
-      setExpenses((prev) => prev.filter((item) => item.id !== id))
+      setExpensesSynced(expensesRef.current.filter((item) => item.id !== id))
       setSyncStatus('synced')
       setLastSyncedAt(new Date())
     },
-    [mode, supabase, user],
+    [mode, supabase, user, commitLocalExpenses, setExpensesSynced],
   )
 
   const importExpenses = useCallback(
-    async (rows: ExpenseInput[]): Promise<number> => {
-      if (rows.length === 0) return 0
+    async (rows: ImportedExpenseRow[]): Promise<{ added: number; duplicatesSkipped: number }> => {
+      if (rows.length === 0) return { added: 0, duplicatesSkipped: 0 }
+
+      const current = expensesRef.current
+      const existingIds = new Set(current.map((item) => item.id))
+      const existingCounts = new Map<string, number>()
+      for (const item of current) {
+        const fp = expenseFingerprint(item)
+        existingCounts.set(fp, (existingCounts.get(fp) ?? 0) + 1)
+      }
+
+      const uniqueRows: ImportedExpenseRow[] = []
+      let duplicatesSkipped = 0
+      for (const row of rows) {
+        const rounded = Math.round(row.amount * 100) / 100
+        if (!Number.isFinite(rounded) || rounded <= 0 || rounded > MAX_EXPENSE_AMOUNT) {
+          continue
+        }
+        const normalized: ImportedExpenseRow = {
+          ...row,
+          amount: rounded,
+          note: row.note.trim(),
+        }
+        if (normalized.sourceId && existingIds.has(normalized.sourceId)) {
+          duplicatesSkipped++
+          continue
+        }
+        const fp = expenseFingerprint(normalized)
+        const remaining = existingCounts.get(fp) ?? 0
+        if (remaining > 0) {
+          existingCounts.set(fp, remaining - 1)
+          duplicatesSkipped++
+          continue
+        }
+        if (normalized.sourceId) {
+          existingIds.add(normalized.sourceId)
+        }
+        uniqueRows.push(normalized)
+      }
+
+      if (uniqueRows.length === 0) {
+        return { added: 0, duplicatesSkipped }
+      }
 
       if (mode === 'local') {
         const now = new Date().toISOString()
-        const additions: Expense[] = rows.map((row, idx) => ({
+        const additions: Expense[] = uniqueRows.map((row, idx) => ({
           id:
             typeof crypto !== 'undefined' && crypto.randomUUID
               ? crypto.randomUUID()
               : `local-imp-${Date.now()}-${idx}`,
-          amount: Math.round(row.amount * 100) / 100,
+          amount: row.amount,
           category: row.category,
-          note: row.note.trim(),
+          note: row.note,
           spendingType: row.spendingType,
           date: row.date,
           createdAt: now,
           updatedAt: now,
         }))
-        setExpenses((prev) => {
-          const next = sortExpenses([...additions, ...prev])
-          saveLocalExpenses(next)
-          return next
-        })
-        return additions.length
+        commitLocalExpenses([...additions, ...current])
+        setErrorMessage(null)
+        return { added: additions.length, duplicatesSkipped }
       }
 
       if (!supabase || !user) {
@@ -421,47 +511,66 @@ export function useExpenses() {
       setSyncStatus('syncing')
       setErrorMessage(null)
 
-      const payload = rows.map((row) => ({
-        user_id: user.id,
-        amount: Math.round(row.amount * 100) / 100,
-        category: row.category,
-        note: row.note.trim(),
-        spending_type: row.spendingType,
-        expense_date: row.date,
-      }))
+      const allAdded: Expense[] = []
+      for (let i = 0; i < uniqueRows.length; i += IMPORT_CHUNK_SIZE) {
+        const chunk = uniqueRows.slice(i, i + IMPORT_CHUNK_SIZE)
+        const payload = chunk.map((row) => ({
+          user_id: user.id,
+          amount: row.amount,
+          category: row.category,
+          note: row.note,
+          spending_type: row.spendingType,
+          expense_date: row.date,
+        }))
 
-      const { data, error } = await supabase
-        .from('expenses')
-        .insert(payload)
-        .select('id, user_id, amount, category, note, spending_type, expense_date, created_at, updated_at')
+        const { data, error } = await supabase
+          .from('expenses')
+          .insert(payload)
+          .select('id, user_id, amount, category, note, spending_type, expense_date, created_at, updated_at')
 
-      if (error) {
-        setSyncStatus('error')
-        setErrorMessage(error.message)
-        throw error
+        if (error) {
+          if (allAdded.length > 0) {
+            setExpensesSynced([...allAdded, ...current])
+          }
+          setSyncStatus('error')
+          setErrorMessage(
+            allAdded.length > 0
+              ? `Imported ${allAdded.length} of ${uniqueRows.length} rows before an error occurred: ${error.message}`
+              : error.message,
+          )
+          throw error
+        }
+
+        allAdded.push(...((data ?? []) as DbExpenseRow[]).map(rowToExpense))
       }
 
-      const added = (data as DbExpenseRow[]).map(rowToExpense)
-      setExpenses((prev) => sortExpenses([...added, ...prev]))
+      setExpensesSynced([...allAdded, ...current])
       setSyncStatus('synced')
       setLastSyncedAt(new Date())
-      return added.length
+      return { added: allAdded.length, duplicatesSkipped }
     },
-    [mode, supabase, user],
+    [mode, supabase, user, commitLocalExpenses, setExpensesSynced],
   )
 
   const loadSampleData = useCallback(() => {
     if (mode !== 'local') return
-    const sample = sortExpenses(createSampleExpenses())
-    setExpenses(sample)
-    saveLocalExpenses(sample)
-  }, [mode])
+    try {
+      commitLocalExpenses(createSampleExpenses())
+      setErrorMessage(null)
+    } catch {
+      // Error message already surfaced via setErrorMessage
+    }
+  }, [mode, commitLocalExpenses])
 
   const clearLocalData = useCallback(() => {
     if (mode !== 'local') return
-    setExpenses([])
-    saveLocalExpenses([])
-  }, [mode])
+    try {
+      commitLocalExpenses([])
+      setErrorMessage(null)
+    } catch {
+      // Error message already surfaced via setErrorMessage
+    }
+  }, [mode, commitLocalExpenses])
 
   return {
     config,

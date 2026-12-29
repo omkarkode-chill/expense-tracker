@@ -1,4 +1,4 @@
-import { CATEGORY_MAP, CURRENCY_MAP } from '../constants'
+import { CATEGORY_MAP, CURRENCY_MAP, MAX_EXPENSE_AMOUNT } from '../constants'
 import type { CategoryId, CurrencyCode, Expense, ExpenseInput, SpendingType } from '../types'
 
 const VALID_CATEGORIES = new Set<string>(Object.keys(CATEGORY_MAP))
@@ -138,35 +138,60 @@ export function triggerDownload(content: string, filename: string, mimeType: str
   URL.revokeObjectURL(url)
 }
 
-function parseCSVLine(line: string): string[] {
-  const result: string[] = []
-  let current = ''
+function parseCSVRows(rawText: string): string[][] {
+  // Strip UTF-8 BOM often added by Excel
+  const text = rawText.replace(/^\uFEFF/, '')
+  const rows: string[][] = []
+  let row: string[] = []
+  let field = ''
   let inQuotes = false
 
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i]
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
     if (inQuotes) {
-      if (ch === '"' && line[i + 1] === '"') {
-        current += '"'
+      if (ch === '"' && text[i + 1] === '"') {
+        field += '"'
         i++
       } else if (ch === '"') {
         inQuotes = false
       } else {
-        current += ch
+        field += ch
       }
+      continue
+    }
+
+    if (ch === '"') {
+      inQuotes = true
+    } else if (ch === ',') {
+      row.push(field)
+      field = ''
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && text[i + 1] === '\n') {
+        i++
+      }
+      row.push(field)
+      field = ''
+      if (row.some((cell) => cell.trim().length > 0)) {
+        rows.push(row)
+      }
+      row = []
     } else {
-      if (ch === '"') {
-        inQuotes = true
-      } else if (ch === ',') {
-        result.push(current)
-        current = ''
-      } else {
-        current += ch
-      }
+      field += ch
     }
   }
-  result.push(current)
-  return result
+
+  row.push(field)
+  if (row.some((cell) => cell.trim().length > 0)) {
+    rows.push(row)
+  }
+  return rows
+}
+
+export function isValidCalendarDate(iso: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false
+  const [y, m, d] = iso.split('-').map(Number)
+  const dt = new Date(y, m - 1, d)
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d
 }
 
 function normalizeCategory(raw: string): CategoryId {
@@ -196,12 +221,27 @@ function normalizeSpendingType(raw: string): SpendingType {
 
 function sanitizeNote(raw: string): string {
   const trimmed = raw.trim()
-  return trimmed.startsWith("'") && /^'[=+\-@]/.test(trimmed) ? trimmed.slice(1) : trimmed
+  return trimmed.startsWith("'") && /^'[=+\-@\t\r]/.test(trimmed) ? trimmed.slice(1) : trimmed
 }
 
-export function parseImportedExpenses(rawText: string, filename: string): ExpenseInput[] {
-  const trimmed = rawText.trim()
-  if (!trimmed) return []
+export interface ImportedExpenseRow extends ExpenseInput {
+  sourceId?: string
+}
+
+export interface ImportParseResult {
+  rows: ImportedExpenseRow[]
+  skippedCount: number
+  adjustedDateCount: number
+}
+
+export function parseImportedExpensesDetailed(rawText: string, filename: string): ImportParseResult {
+  const trimmed = rawText.replace(/^\uFEFF/, '').trim()
+  if (!trimmed) {
+    return { rows: [], skippedCount: 0, adjustedDateCount: 0 }
+  }
+
+  let skippedCount = 0
+  let adjustedDateCount = 0
 
   if (filename.toLowerCase().endsWith('.json') || trimmed.startsWith('[') || trimmed.startsWith('{')) {
     const parsed = JSON.parse(trimmed) as unknown
@@ -211,35 +251,55 @@ export function parseImportedExpenses(rawText: string, filename: string): Expens
         ? (parsed as { expenses: unknown[] }).expenses
         : []
 
-    return list
-      .map((item): ExpenseInput | null => {
-        if (!item || typeof item !== 'object') return null
-        const row = item as Record<string, unknown>
-        const amount = Number(row.amount)
-        if (!Number.isFinite(amount) || amount <= 0) return null
-        const dateStr = typeof row.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date)
-          ? row.date
-          : typeof row.expense_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.expense_date)
-            ? row.expense_date
-            : getTodayISO()
+    const rows: ImportedExpenseRow[] = []
+    for (const item of list) {
+      if (!item || typeof item !== 'object') {
+        skippedCount++
+        continue
+      }
+      const row = item as Record<string, unknown>
+      const amount = Number(row.amount)
+      const roundedAmount = Math.round(amount * 100) / 100
+      if (!Number.isFinite(amount) || roundedAmount <= 0 || roundedAmount > MAX_EXPENSE_AMOUNT) {
+        skippedCount++
+        continue
+      }
 
-        return {
-          amount: Math.round(amount * 100) / 100,
-          category: normalizeCategory(String(row.category ?? 'other')),
-          spendingType: normalizeSpendingType(
-            String(row.spendingType ?? row.spending_type ?? row.type ?? row.need_want ?? 'need'),
-          ),
-          note: sanitizeNote(String(row.note ?? '')),
-          date: dateStr,
-        }
+      const rawDate = typeof row.date === 'string'
+        ? row.date.trim()
+        : typeof row.expense_date === 'string'
+          ? row.expense_date.trim()
+          : ''
+      let dateStr: string
+      if (isValidCalendarDate(rawDate)) {
+        dateStr = rawDate
+      } else {
+        dateStr = getTodayISO()
+        adjustedDateCount++
+      }
+
+      const sourceId = typeof row.id === 'string' && row.id.trim() ? row.id.trim() : undefined
+
+      rows.push({
+        sourceId,
+        amount: roundedAmount,
+        category: normalizeCategory(String(row.category ?? 'other')),
+        spendingType: normalizeSpendingType(
+          String(row.spendingType ?? row.spending_type ?? row.type ?? row.need_want ?? 'need'),
+        ),
+        note: sanitizeNote(String(row.note ?? '')).slice(0, 140),
+        date: dateStr,
       })
-      .filter((x): x is ExpenseInput => x !== null)
+    }
+    return { rows, skippedCount, adjustedDateCount }
   }
 
-  // CSV parsing
-  const lines = trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0)
-  if (lines.length < 2) return []
-  const headers = parseCSVLine(lines[0]).map((h) => h.trim().toLowerCase())
+  // RFC 4180 CSV parsing (supports quoted multi-line notes & UTF-8 BOM)
+  const parsedRows = parseCSVRows(trimmed)
+  if (parsedRows.length < 2) {
+    return { rows: [], skippedCount: 0, adjustedDateCount: 0 }
+  }
+  const headers = parsedRows[0].map((h) => h.trim().toLowerCase())
 
   const idxDate = headers.findIndex((h) => h === 'date' || h === 'expense_date')
   const idxAmount = headers.findIndex((h) => h === 'amount')
@@ -253,22 +313,36 @@ export function parseImportedExpenses(rawText: string, filename: string): Expens
     throw new Error('CSV must include an "amount" column.')
   }
 
-  const imported: ExpenseInput[] = []
-  for (let i = 1; i < lines.length; i++) {
-    const cols = parseCSVLine(lines[i])
-    const amount = Number(cols[idxAmount])
-    if (!Number.isFinite(amount) || amount <= 0) continue
+  const rows: ImportedExpenseRow[] = []
+  for (let i = 1; i < parsedRows.length; i++) {
+    const cols = parsedRows[i]
+    const amount = Number((cols[idxAmount] ?? '').trim())
+    const roundedAmount = Math.round(amount * 100) / 100
+    if (!Number.isFinite(amount) || roundedAmount <= 0 || roundedAmount > MAX_EXPENSE_AMOUNT) {
+      skippedCount++
+      continue
+    }
 
     const rawDate = idxDate >= 0 ? (cols[idxDate] ?? '').trim() : ''
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : getTodayISO()
+    let date: string
+    if (isValidCalendarDate(rawDate)) {
+      date = rawDate
+    } else {
+      date = getTodayISO()
+      adjustedDateCount++
+    }
 
-    imported.push({
-      amount: Math.round(amount * 100) / 100,
+    rows.push({
+      amount: roundedAmount,
       category: normalizeCategory(idxCategory >= 0 ? (cols[idxCategory] ?? 'other') : 'other'),
       spendingType: normalizeSpendingType(idxSpendingType >= 0 ? (cols[idxSpendingType] ?? 'need') : 'need'),
-      note: sanitizeNote(idxNote >= 0 ? (cols[idxNote] ?? '') : ''),
+      note: sanitizeNote(idxNote >= 0 ? (cols[idxNote] ?? '') : '').slice(0, 140),
       date,
     })
   }
-  return imported
+  return { rows, skippedCount, adjustedDateCount }
+}
+
+export function parseImportedExpenses(rawText: string, filename: string): ExpenseInput[] {
+  return parseImportedExpensesDetailed(rawText, filename).rows
 }

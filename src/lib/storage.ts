@@ -25,11 +25,12 @@ export function loadLocalExpenses(): Expense[] {
   }
 }
 
-export function saveLocalExpenses(expenses: Expense[]): void {
+export function saveLocalExpenses(expenses: Expense[]): boolean {
   try {
     localStorage.setItem(EXPENSES_KEY, JSON.stringify(expenses))
+    return true
   } catch {
-    // Ignore storage quota errors gracefully
+    return false
   }
 }
 

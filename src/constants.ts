@@ -1,5 +1,7 @@
 import type { CategoryId, CurrencyCode, SpendingType } from './types'
 
+export const MAX_EXPENSE_AMOUNT = 9_999_999_999.99
+
 export interface CategoryMeta {
   id: CategoryId
   label: string
