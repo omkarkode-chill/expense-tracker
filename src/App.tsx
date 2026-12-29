@@ -7,11 +7,10 @@ import {
   Plus,
   Settings,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
 import { AuthView } from './components/AuthView'
 import { ExpenseModal } from './components/ExpenseModal'
 import { ExpensesView } from './components/ExpensesView'
-import { OverviewView } from './components/OverviewView'
 import { SettingsView } from './components/SettingsView'
 import { CATEGORY_MAP, SPENDING_TYPE_MAP } from './constants'
 import { useExpenses } from './hooks/useExpenses'
@@ -26,6 +25,10 @@ import {
 import { loadSettings, saveSettings } from './lib/storage'
 import type { AppSettings, AppView, CategoryId, Expense, ExpenseInput, SpendingType, TimeScope } from './types'
 
+const OverviewView = lazy(() =>
+  import('./components/OverviewView').then((mod) => ({ default: mod.OverviewView })),
+)
+
 export function App() {
   const {
     config,
@@ -35,6 +38,7 @@ export function App() {
     expenses,
     syncStatus,
     lastSyncedAt,
+    isLoadingCloud,
     errorMessage,
     hasSupabaseConfig,
     signIn,
@@ -45,6 +49,7 @@ export function App() {
     enterLocalMode,
     enterCloudMode,
     fetchCloudExpenses,
+    dismissError,
     addExpense,
     updateExpense,
     deleteExpense,
@@ -69,7 +74,6 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null)
 
   const currentMonthKey = getMonthKey(todayISO)
-  const selectedYearKey = getYearKey(selectedMonth)
   const isDark = settings.theme === 'dark' || (settings.theme === 'system' && systemDark)
 
   const maxMonthKey = useMemo(() => {
@@ -81,6 +85,9 @@ export function App() {
     return max
   }, [expenses, currentMonthKey])
   const maxYearKey = getYearKey(maxMonthKey)
+  const activeMonth = selectedMonth > maxMonthKey ? maxMonthKey : selectedMonth
+  const selectedYearKey = getYearKey(activeMonth)
+  const defaultExpenseDate = activeMonth === currentMonthKey ? todayISO : `${activeMonth}-01`
 
   useEffect(() => {
     const syncToday = () => {
@@ -115,15 +122,21 @@ export function App() {
     if (!q && historyCategory === 'all' && historySpendingType === 'all') {
       return expenses
     }
+    const numericQ = q.replace(/[,₹$€£\s]/g, '')
     return expenses.filter((e) => {
       if (historyCategory !== 'all' && e.category !== historyCategory) return false
       if (historySpendingType !== 'all' && e.spendingType !== historySpendingType) return false
       if (q) {
-        const cat = CATEGORY_MAP[e.category]?.label.toLowerCase() ?? ''
+        const catMeta = CATEGORY_MAP[e.category]
+        const catText = `${catMeta?.label ?? ''} ${catMeta?.shortLabel ?? ''}`.toLowerCase()
         const st = SPENDING_TYPE_MAP[e.spendingType]
         const typeText = `${st?.label ?? ''} ${st?.shortLabel ?? ''}`.toLowerCase()
         const note = e.note.toLowerCase()
-        if (!note.includes(q) && !cat.includes(q) && !typeText.includes(q)) return false
+        const amountStr = `${e.amount} ${e.amount.toFixed(2)}`
+        const matchesAmount = Boolean(numericQ) && amountStr.includes(numericQ)
+        if (!note.includes(q) && !catText.includes(q) && !typeText.includes(q) && !matchesAmount) {
+          return false
+        }
       }
       return true
     })
@@ -201,11 +214,15 @@ export function App() {
 
   function handleOpenCategory(category: CategoryId) {
     setHistoryCategory(category)
+    setHistorySpendingType('all')
+    setHistoryQuery('')
     setView('expenses')
   }
 
   function handleOpenSpendingType(spendingType: SpendingType) {
     setHistorySpendingType(spendingType)
+    setHistoryCategory('all')
+    setHistoryQuery('')
     setView('expenses')
   }
 
@@ -308,10 +325,28 @@ export function App() {
           </nav>
 
           <div className="top-bar-actions">
-            <span className={`sync-pill ${syncStatus}`} title={lastSyncedAt ? `Synced ${lastSyncedAt.toLocaleTimeString()}` : syncLabel}>
-              <span className="sync-dot" />
-              {syncLabel}
-            </span>
+            {mode === 'cloud' ? (
+              <button
+                type="button"
+                className={`sync-pill sync-pill-btn ${syncStatus}`}
+                title={
+                  lastSyncedAt
+                    ? `Synced ${lastSyncedAt.toLocaleTimeString()} · Click to refresh`
+                    : `${syncLabel} · Click to refresh`
+                }
+                aria-label={`${syncLabel}. Refresh cloud sync`}
+                disabled={syncStatus === 'syncing'}
+                onClick={() => void fetchCloudExpenses()}
+              >
+                <span className="sync-dot" />
+                {syncLabel}
+              </button>
+            ) : (
+              <span className={`sync-pill ${syncStatus}`} title={syncLabel}>
+                <span className="sync-dot" />
+                {syncLabel}
+              </span>
+            )}
             <button
               type="button"
               id="add-expense-desktop-btn"
@@ -341,9 +376,16 @@ export function App() {
         {errorMessage && (
           <div className="banner banner-error">
             <span>{errorMessage}</span>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void fetchCloudExpenses()}>
-              Retry
-            </button>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {mode === 'cloud' && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => void fetchCloudExpenses()}>
+                  Retry
+                </button>
+              )}
+              <button type="button" className="btn btn-ghost btn-sm" onClick={dismissError}>
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
 
@@ -355,24 +397,28 @@ export function App() {
                 className="month-switcher-btn"
                 aria-label={scope === 'month' ? 'Previous month' : 'Previous year'}
                 onClick={() =>
-                  setSelectedMonth((m) =>
-                    scope === 'month' ? shiftMonthKey(m, -1) : shiftYearInMonthKey(m, -1, maxMonthKey),
+                  setSelectedMonth(
+                    scope === 'month'
+                      ? shiftMonthKey(activeMonth, -1)
+                      : shiftYearInMonthKey(activeMonth, -1, maxMonthKey),
                   )
                 }
               >
                 <ChevronLeft size={17} />
               </button>
               <span className="month-switcher-label">
-                {scope === 'month' ? formatMonthLabel(selectedMonth) : selectedYearKey}
+                {scope === 'month' ? formatMonthLabel(activeMonth) : selectedYearKey}
               </span>
               <button
                 type="button"
                 className="month-switcher-btn"
                 aria-label={scope === 'month' ? 'Next month' : 'Next year'}
-                disabled={scope === 'month' ? selectedMonth >= maxMonthKey : selectedYearKey >= maxYearKey}
+                disabled={scope === 'month' ? activeMonth >= maxMonthKey : selectedYearKey >= maxYearKey}
                 onClick={() =>
-                  setSelectedMonth((m) =>
-                    scope === 'month' ? shiftMonthKey(m, 1) : shiftYearInMonthKey(m, 1, maxMonthKey),
+                  setSelectedMonth(
+                    scope === 'month'
+                      ? shiftMonthKey(activeMonth, 1)
+                      : shiftYearInMonthKey(activeMonth, 1, maxMonthKey),
                   )
                 }
               >
@@ -383,37 +429,48 @@ export function App() {
         )}
 
         {view === 'overview' && (
-          <OverviewView
-            expenses={filteredExpenses}
-            totalExpenseCount={expenses.length}
-            todayISO={todayISO}
-            selectedMonth={selectedMonth}
-            scope={scope}
-            onScopeChange={setScope}
-            currency={settings.currency}
-            isDark={isDark}
-            isLocalMode={mode === 'local'}
-            activeCategory={historyCategory}
-            activeSpendingType={historySpendingType}
-            activeQuery={historyQuery}
-            hasFilters={hasFilters}
-            onClearFilters={handleClearFilters}
-            onAddExpense={openNewExpense}
-            onEditExpense={openEditExpense}
-            onOpenCategory={handleOpenCategory}
-            onOpenSpendingType={handleOpenSpendingType}
-            onViewAllExpenses={() => setView('expenses')}
-            onLoadSampleData={() => {
-              loadSampleData()
-              notify('Loaded sample expenses.')
-            }}
-          />
+          <Suspense
+            fallback={
+              <section className="card empty-state">
+                <div className="spinner" />
+                <p className="empty-desc">Loading overview…</p>
+              </section>
+            }
+          >
+            <OverviewView
+              expenses={filteredExpenses}
+              totalExpenseCount={expenses.length}
+              isLoadingCloud={isLoadingCloud}
+              todayISO={todayISO}
+              selectedMonth={activeMonth}
+              scope={scope}
+              onScopeChange={setScope}
+              currency={settings.currency}
+              isDark={isDark}
+              isLocalMode={mode === 'local'}
+              activeCategory={historyCategory}
+              activeSpendingType={historySpendingType}
+              activeQuery={historyQuery}
+              hasFilters={hasFilters}
+              onClearFilters={handleClearFilters}
+              onAddExpense={openNewExpense}
+              onEditExpense={openEditExpense}
+              onOpenCategory={handleOpenCategory}
+              onOpenSpendingType={handleOpenSpendingType}
+              onViewAllExpenses={() => setView('expenses')}
+              onLoadSampleData={() => {
+                loadSampleData()
+                notify('Loaded sample expenses.')
+              }}
+            />
+          </Suspense>
         )}
 
         {view === 'expenses' && (
           <ExpensesView
             expenses={filteredExpenses}
-            selectedMonth={selectedMonth}
+            todayISO={todayISO}
+            selectedMonth={activeMonth}
             scope={scope}
             onScopeChange={setScope}
             currency={settings.currency}
@@ -498,6 +555,7 @@ export function App() {
         open={modalOpen}
         currency={settings.currency}
         editing={editingExpense}
+        defaultDate={defaultExpenseDate}
         onClose={() => setModalOpen(false)}
         onSave={handleSaveExpense}
         onDelete={handleDeleteExpense}

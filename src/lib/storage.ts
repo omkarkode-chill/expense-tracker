@@ -102,3 +102,53 @@ export function savePreferredMode(mode: 'cloud' | 'local'): void {
     // Ignore storage errors
   }
 }
+
+interface CloudCachePayload {
+  expenses: Expense[]
+  syncedAt: string
+}
+
+function getCloudCacheKey(userId: string): string {
+  return `spendlog_cloud_cache_v1_${userId}`
+}
+
+export function loadCloudCache(userId: string): { expenses: Expense[]; syncedAt: Date | null } | null {
+  try {
+    const raw = localStorage.getItem(getCloudCacheKey(userId))
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<CloudCachePayload>
+    if (!Array.isArray(parsed.expenses)) return null
+    const expenses = parsed.expenses.map((item) => ({
+      ...item,
+      spendingType: item?.spendingType === 'want' ? 'want' : 'need',
+    })) as Expense[]
+    const syncedDate = parsed.syncedAt ? new Date(parsed.syncedAt) : null
+    return {
+      expenses,
+      syncedAt: syncedDate && !Number.isNaN(syncedDate.getTime()) ? syncedDate : null,
+    }
+  } catch {
+    return null
+  }
+}
+
+export function saveCloudCache(userId: string, expenses: Expense[], syncedAt: Date): void {
+  try {
+    const payload: CloudCachePayload = {
+      expenses,
+      syncedAt: syncedAt.toISOString(),
+    }
+    localStorage.setItem(getCloudCacheKey(userId), JSON.stringify(payload))
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function clearCloudCache(userId: string): void {
+  try {
+    localStorage.removeItem(getCloudCacheKey(userId))
+  } catch {
+    // Ignore storage errors
+  }
+}
+

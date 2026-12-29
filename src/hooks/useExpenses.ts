@@ -4,9 +4,12 @@ import { MAX_EXPENSE_AMOUNT } from '../constants'
 import type { ImportedExpenseRow } from '../lib/format'
 import { createSampleExpenses } from '../lib/sampleData'
 import {
+  clearCloudCache,
   clearManualSupabaseConfig,
+  loadCloudCache,
   loadLocalExpenses,
   loadPreferredMode,
+  saveCloudCache,
   saveLocalExpenses,
   saveManualSupabaseConfig,
   savePreferredMode,
@@ -80,18 +83,42 @@ export function useExpenses() {
     getInitialMode() === 'local' ? 'local' : 'offline',
   )
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null)
+  const [cloudLoaded, setCloudLoaded] = useState<boolean>(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   const expensesRef = useRef<Expense[]>(expenses)
+  const modeRef = useRef(mode)
+  const activeUserIdRef = useRef<string | null>(user?.id ?? null)
+  const fetchRequestIdRef = useRef(0)
+
   useEffect(() => {
     expensesRef.current = expenses
   }, [expenses])
+
+  useEffect(() => {
+    modeRef.current = mode
+  }, [mode])
+
+  useEffect(() => {
+    activeUserIdRef.current = user?.id ?? null
+  }, [user])
 
   const setExpensesSynced = useCallback((next: Expense[]) => {
     const sorted = sortExpenses(next)
     expensesRef.current = sorted
     setExpenses(sorted)
+    return sorted
   }, [])
+
+  const setCloudExpensesSynced = useCallback(
+    (userId: string, next: Expense[], syncedAt: Date) => {
+      const sorted = setExpensesSynced(next)
+      saveCloudCache(userId, sorted, syncedAt)
+      setLastSyncedAt(syncedAt)
+      setCloudLoaded(true)
+    },
+    [setExpensesSynced],
+  )
 
   const commitLocalExpenses = useCallback((next: Expense[]) => {
     const sorted = sortExpenses(next)
@@ -104,9 +131,13 @@ export function useExpenses() {
     setExpenses(sorted)
   }, [])
 
+  const dismissError = useCallback(() => {
+    setErrorMessage(null)
+  }, [])
+
   const supabase = useMemo(() => getSupabaseClient(config), [config])
 
-  // Keep Supabase auth session in sync without hijacking explicit local mode on reload
+  // Keep Supabase auth session in sync without hijacking explicit local mode
   useEffect(() => {
     if (!supabase) return
 
@@ -119,23 +150,34 @@ export function useExpenses() {
         if (error) {
           setErrorMessage(error.message)
           setUser(null)
+          activeUserIdRef.current = null
         } else {
-          setUser(data.session?.user ?? null)
+          const nextUser = data.session?.user ?? null
+          setUser(nextUser)
+          activeUserIdRef.current = nextUser?.id ?? null
         }
         setAuthReady(true)
       })
       .catch(() => {
         if (!active) return
         setUser(null)
+        activeUserIdRef.current = null
         setAuthReady(true)
       })
 
-    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!active) return
-      setUser(session?.user ?? null)
-      if (event === 'SIGNED_IN' && session?.user) {
-        setMode('cloud')
-        savePreferredMode('cloud')
+      const nextUser = session?.user ?? null
+      setUser(nextUser)
+      activeUserIdRef.current = nextUser?.id ?? null
+      if (!nextUser) {
+        fetchRequestIdRef.current++
+        if (modeRef.current === 'cloud') {
+          setExpensesSynced([])
+          setLastSyncedAt(null)
+          setCloudLoaded(false)
+          setSyncStatus('offline')
+        }
       }
     })
 
@@ -143,10 +185,13 @@ export function useExpenses() {
       active = false
       listener.subscription.unsubscribe()
     }
-  }, [supabase])
+  }, [supabase, setExpensesSynced])
 
   const fetchCloudExpenses = useCallback(async () => {
-    if (!supabase || !user) return
+    if (!supabase || !user || modeRef.current !== 'cloud') return
+    const targetUserId = user.id
+    const requestId = ++fetchRequestIdRef.current
+
     if (!navigator.onLine) {
       setSyncStatus('offline')
       return
@@ -154,6 +199,11 @@ export function useExpenses() {
 
     setSyncStatus('syncing')
     setErrorMessage(null)
+
+    const isStale = () =>
+      requestId !== fetchRequestIdRef.current ||
+      modeRef.current !== 'cloud' ||
+      activeUserIdRef.current !== targetUserId
 
     const allRows: DbExpenseRow[] = []
     let from = 0
@@ -166,6 +216,8 @@ export function useExpenses() {
         .order('created_at', { ascending: false })
         .order('id', { ascending: true })
         .range(from, from + CLOUD_PAGE_SIZE - 1)
+
+      if (isStale()) return
 
       if (error) {
         setSyncStatus('error')
@@ -182,10 +234,11 @@ export function useExpenses() {
       from += CLOUD_PAGE_SIZE
     }
 
-    setExpensesSynced(allRows.map(rowToExpense))
+    if (isStale()) return
+
+    setCloudExpensesSynced(targetUserId, allRows.map(rowToExpense), new Date())
     setSyncStatus('synced')
-    setLastSyncedAt(new Date())
-  }, [supabase, user, setExpensesSynced])
+  }, [supabase, user, setCloudExpensesSynced])
 
   // Watch online/offline connectivity and re-sync when coming back online
   useEffect(() => {
@@ -205,14 +258,25 @@ export function useExpenses() {
     }
   }, [mode, user, fetchCloudExpenses])
 
-  // Refresh cloud expenses when user signs in
+  // Hydrate cached cloud snapshot immediately, then refresh from Supabase
   useEffect(() => {
     if (mode !== 'cloud' || !supabase || !user) return
     const timer = window.setTimeout(() => {
+      if (modeRef.current !== 'cloud' || activeUserIdRef.current !== user.id) return
+      const cached = loadCloudCache(user.id)
+      if (cached) {
+        setExpensesSynced(cached.expenses)
+        setLastSyncedAt(cached.syncedAt)
+        setCloudLoaded(true)
+      } else {
+        setExpensesSynced([])
+        setLastSyncedAt(null)
+        setCloudLoaded(false)
+      }
       void fetchCloudExpenses()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [mode, supabase, user, fetchCloudExpenses])
+  }, [mode, supabase, user, setExpensesSynced, fetchCloudExpenses])
 
   const signIn = useCallback(
     async (email: string, password: string) => {
@@ -221,6 +285,7 @@ export function useExpenses() {
       const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password })
       if (error) throw error
       setMode('cloud')
+      modeRef.current = 'cloud'
       savePreferredMode('cloud')
     },
     [supabase],
@@ -238,13 +303,20 @@ export function useExpenses() {
   )
 
   const signOut = useCallback(async () => {
+    const previousUserId = activeUserIdRef.current
+    fetchRequestIdRef.current++
     if (supabase) {
       await supabase.auth.signOut()
     }
+    if (previousUserId) {
+      clearCloudCache(previousUserId)
+    }
     setUser(null)
+    activeUserIdRef.current = null
     setExpensesSynced([])
     setSyncStatus('offline')
     setLastSyncedAt(null)
+    setCloudLoaded(false)
     setErrorMessage(null)
   }, [supabase, setExpensesSynced])
 
@@ -260,24 +332,35 @@ export function useExpenses() {
     saveManualSupabaseConfig(trimmedUrl, trimmedKey)
     setConfig({ url: trimmedUrl, anonKey: trimmedKey, source: 'manual' })
     setMode('cloud')
+    modeRef.current = 'cloud'
     savePreferredMode('cloud')
     setErrorMessage(null)
   }, [])
 
   const disconnectSupabaseConfig = useCallback(async () => {
+    const previousUserId = activeUserIdRef.current
+    fetchRequestIdRef.current++
     if (supabase) {
       await supabase.auth.signOut()
     }
+    if (previousUserId) {
+      clearCloudCache(previousUserId)
+    }
     clearManualSupabaseConfig()
     setUser(null)
+    activeUserIdRef.current = null
     setExpensesSynced([])
     setSyncStatus('offline')
     setLastSyncedAt(null)
+    setCloudLoaded(false)
+    setErrorMessage(null)
     setConfig(getActiveSupabaseConfig())
   }, [supabase, setExpensesSynced])
 
   const enterLocalMode = useCallback(() => {
+    fetchRequestIdRef.current++
     setMode('local')
+    modeRef.current = 'local'
     savePreferredMode('local')
     setErrorMessage(null)
     setExpensesSynced(loadLocalExpenses())
@@ -285,10 +368,31 @@ export function useExpenses() {
   }, [setExpensesSynced])
 
   const enterCloudMode = useCallback(() => {
+    fetchRequestIdRef.current++
     setMode('cloud')
+    modeRef.current = 'cloud'
     savePreferredMode('cloud')
-    setSyncStatus('offline')
-  }, [])
+    setErrorMessage(null)
+    const activeUserId = activeUserIdRef.current
+    if (activeUserId && supabase) {
+      const cached = loadCloudCache(activeUserId)
+      if (cached) {
+        setExpensesSynced(cached.expenses)
+        setLastSyncedAt(cached.syncedAt)
+        setCloudLoaded(true)
+      } else {
+        setExpensesSynced([])
+        setLastSyncedAt(null)
+        setCloudLoaded(false)
+      }
+      setSyncStatus(navigator.onLine ? 'syncing' : 'offline')
+    } else {
+      setExpensesSynced([])
+      setLastSyncedAt(null)
+      setCloudLoaded(false)
+      setSyncStatus('offline')
+    }
+  }, [supabase, setExpensesSynced])
 
   const addExpense = useCallback(
     async (input: ExpenseInput): Promise<Expense> => {
@@ -318,13 +422,19 @@ export function useExpenses() {
         throw new Error('Please sign in to save expenses to the cloud.')
       }
 
+      if (!navigator.onLine) {
+        setSyncStatus('offline')
+        throw new Error('You are offline. Reconnect to save expenses to the cloud.')
+      }
+
+      const targetUserId = user.id
       setSyncStatus('syncing')
       setErrorMessage(null)
 
       const { data, error } = await supabase
         .from('expenses')
         .insert({
-          user_id: user.id,
+          user_id: targetUserId,
           amount: roundedAmount,
           category: input.category,
           note: input.note.trim(),
@@ -341,12 +451,13 @@ export function useExpenses() {
       }
 
       const created = rowToExpense(data as DbExpenseRow)
-      setExpensesSynced([created, ...expensesRef.current])
-      setSyncStatus('synced')
-      setLastSyncedAt(new Date())
+      if (modeRef.current === 'cloud' && activeUserIdRef.current === targetUserId) {
+        setCloudExpensesSynced(targetUserId, [created, ...expensesRef.current], new Date())
+        setSyncStatus('synced')
+      }
       return created
     },
-    [mode, supabase, user, commitLocalExpenses, setExpensesSynced],
+    [mode, supabase, user, commitLocalExpenses, setCloudExpensesSynced],
   )
 
   const updateExpense = useCallback(
@@ -379,6 +490,12 @@ export function useExpenses() {
         throw new Error('Please sign in to update cloud expenses.')
       }
 
+      if (!navigator.onLine) {
+        setSyncStatus('offline')
+        throw new Error('You are offline. Reconnect to update cloud expenses.')
+      }
+
+      const targetUserId = user.id
       setSyncStatus('syncing')
       setErrorMessage(null)
 
@@ -402,12 +519,17 @@ export function useExpenses() {
       }
 
       const updated = rowToExpense(data as DbExpenseRow)
-      setExpensesSynced(expensesRef.current.map((item) => (item.id === id ? updated : item)))
-      setSyncStatus('synced')
-      setLastSyncedAt(new Date())
+      if (modeRef.current === 'cloud' && activeUserIdRef.current === targetUserId) {
+        setCloudExpensesSynced(
+          targetUserId,
+          expensesRef.current.map((item) => (item.id === id ? updated : item)),
+          new Date(),
+        )
+        setSyncStatus('synced')
+      }
       return updated
     },
-    [mode, supabase, user, commitLocalExpenses, setExpensesSynced],
+    [mode, supabase, user, commitLocalExpenses, setCloudExpensesSynced],
   )
 
   const deleteExpense = useCallback(
@@ -422,6 +544,12 @@ export function useExpenses() {
         throw new Error('Please sign in to delete cloud expenses.')
       }
 
+      if (!navigator.onLine) {
+        setSyncStatus('offline')
+        throw new Error('You are offline. Reconnect to delete cloud expenses.')
+      }
+
+      const targetUserId = user.id
       setSyncStatus('syncing')
       setErrorMessage(null)
 
@@ -432,11 +560,16 @@ export function useExpenses() {
         throw error
       }
 
-      setExpensesSynced(expensesRef.current.filter((item) => item.id !== id))
-      setSyncStatus('synced')
-      setLastSyncedAt(new Date())
+      if (modeRef.current === 'cloud' && activeUserIdRef.current === targetUserId) {
+        setCloudExpensesSynced(
+          targetUserId,
+          expensesRef.current.filter((item) => item.id !== id),
+          new Date(),
+        )
+        setSyncStatus('synced')
+      }
     },
-    [mode, supabase, user, commitLocalExpenses, setExpensesSynced],
+    [mode, supabase, user, commitLocalExpenses, setCloudExpensesSynced],
   )
 
   const importExpenses = useCallback(
@@ -508,6 +641,12 @@ export function useExpenses() {
         throw new Error('Please sign in to import expenses into the cloud.')
       }
 
+      if (!navigator.onLine) {
+        setSyncStatus('offline')
+        throw new Error('You are offline. Reconnect to import expenses into the cloud.')
+      }
+
+      const targetUserId = user.id
       setSyncStatus('syncing')
       setErrorMessage(null)
 
@@ -515,7 +654,7 @@ export function useExpenses() {
       for (let i = 0; i < uniqueRows.length; i += IMPORT_CHUNK_SIZE) {
         const chunk = uniqueRows.slice(i, i + IMPORT_CHUNK_SIZE)
         const payload = chunk.map((row) => ({
-          user_id: user.id,
+          user_id: targetUserId,
           amount: row.amount,
           category: row.category,
           note: row.note,
@@ -529,8 +668,8 @@ export function useExpenses() {
           .select('id, user_id, amount, category, note, spending_type, expense_date, created_at, updated_at')
 
         if (error) {
-          if (allAdded.length > 0) {
-            setExpensesSynced([...allAdded, ...current])
+          if (allAdded.length > 0 && modeRef.current === 'cloud' && activeUserIdRef.current === targetUserId) {
+            setCloudExpensesSynced(targetUserId, [...allAdded, ...current], new Date())
           }
           setSyncStatus('error')
           setErrorMessage(
@@ -544,12 +683,13 @@ export function useExpenses() {
         allAdded.push(...((data ?? []) as DbExpenseRow[]).map(rowToExpense))
       }
 
-      setExpensesSynced([...allAdded, ...current])
-      setSyncStatus('synced')
-      setLastSyncedAt(new Date())
+      if (modeRef.current === 'cloud' && activeUserIdRef.current === targetUserId) {
+        setCloudExpensesSynced(targetUserId, [...allAdded, ...current], new Date())
+        setSyncStatus('synced')
+      }
       return { added: allAdded.length, duplicatesSkipped }
     },
-    [mode, supabase, user, commitLocalExpenses, setExpensesSynced],
+    [mode, supabase, user, commitLocalExpenses, setCloudExpensesSynced],
   )
 
   const loadSampleData = useCallback(() => {
@@ -572,6 +712,8 @@ export function useExpenses() {
     }
   }, [mode, commitLocalExpenses])
 
+  const isLoadingCloud = mode === 'cloud' && Boolean(user && supabase) && !cloudLoaded && syncStatus !== 'error' && syncStatus !== 'offline'
+
   return {
     config,
     mode,
@@ -580,6 +722,7 @@ export function useExpenses() {
     expenses,
     syncStatus,
     lastSyncedAt,
+    isLoadingCloud,
     errorMessage,
     isAuthenticatedCloud: mode === 'cloud' && Boolean(user && supabase),
     hasSupabaseConfig: Boolean(config && supabase),
@@ -591,6 +734,7 @@ export function useExpenses() {
     enterLocalMode,
     enterCloudMode,
     fetchCloudExpenses,
+    dismissError,
     addExpense,
     updateExpense,
     deleteExpense,

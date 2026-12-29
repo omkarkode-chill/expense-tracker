@@ -9,6 +9,7 @@ type SortOrder = 'newest' | 'oldest' | 'highest' | 'lowest'
 
 interface ExpensesViewProps {
   expenses: Expense[]
+  todayISO: string
   selectedMonth: string
   scope: TimeScope
   onScopeChange: (scope: TimeScope) => void
@@ -28,6 +29,7 @@ interface ExpensesViewProps {
 
 export function ExpensesView({
   expenses,
+  todayISO,
   selectedMonth,
   scope,
   onScopeChange,
@@ -59,9 +61,9 @@ export function ExpensesView({
         case 'oldest':
           return a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt)
         case 'highest':
-          return b.amount - a.amount
+          return b.amount - a.amount || b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)
         case 'lowest':
-          return a.amount - b.amount
+          return a.amount - b.amount || b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)
         case 'newest':
         default:
           return b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)
@@ -83,11 +85,11 @@ export function ExpensesView({
     }
     return Array.from(map.entries()).map(([date, items]) => ({
       key: date,
-      label: formatDateHeading(date),
+      label: formatDateHeading(date, todayISO),
       total: items.reduce((s, i) => s + i.amount, 0),
       items,
     }))
-  }, [filtered, sortOrder, filteredTotal])
+  }, [filtered, sortOrder, filteredTotal, todayISO])
 
   return (
     <div>
@@ -117,7 +119,7 @@ export function ExpensesView({
               id="expense-search"
               type="search"
               className="input"
-              placeholder="Search note, category, or need/want..."
+              placeholder="Search note, category, amount, or need/want..."
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
             />
@@ -148,6 +150,13 @@ export function ExpensesView({
             <option value="highest">Highest amount</option>
             <option value="lowest">Lowest amount</option>
           </select>
+
+          {hasFilters && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onClearFilters}>
+              <X size={14} />
+              Clear filters
+            </button>
+          )}
         </div>
 
         <div className="chip-scroll" role="group" aria-label="Filter by category">
@@ -243,7 +252,7 @@ export function ExpensesView({
                         {(sortOrder === 'highest' || sortOrder === 'lowest') && (
                           <>
                             <span>·</span>
-                            <span>{formatDateHeading(expense.date)}</span>
+                            <span>{formatDateHeading(expense.date, todayISO)}</span>
                           </>
                         )}
                       </div>

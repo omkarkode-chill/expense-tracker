@@ -9,28 +9,34 @@ interface ExpenseModalProps {
   open: boolean
   currency: CurrencyCode
   editing: Expense | null
+  defaultDate?: string
   onClose: () => void
   onSave: (input: ExpenseInput, editingId?: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
 }
 
-export function ExpenseModal({ open, currency, editing, onClose, onSave, onDelete }: ExpenseModalProps) {
+export function ExpenseModal({ open, currency, editing, defaultDate, onClose, onSave, onDelete }: ExpenseModalProps) {
+  const [saving, setSaving] = useState(false)
+
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape' && !saving) onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  }, [open, saving, onClose])
 
   if (!open) return null
 
   return (
     <ExpenseModalContent
-      key={editing?.id ?? 'new-expense'}
+      key={editing?.id ?? `new-expense-${defaultDate ?? 'today'}`}
       currency={currency}
       editing={editing}
+      defaultDate={defaultDate}
+      saving={saving}
+      setSaving={setSaving}
       onClose={onClose}
       onSave={onSave}
       onDelete={onDelete}
@@ -41,16 +47,18 @@ export function ExpenseModal({ open, currency, editing, onClose, onSave, onDelet
 function ExpenseModalContent({
   currency,
   editing,
+  defaultDate,
+  saving,
+  setSaving,
   onClose,
   onSave,
   onDelete,
-}: Omit<ExpenseModalProps, 'open'>) {
+}: Omit<ExpenseModalProps, 'open'> & { saving: boolean; setSaving: (value: boolean) => void }) {
   const [amount, setAmount] = useState(editing ? String(editing.amount) : '')
   const [category, setCategory] = useState<CategoryId>(editing?.category ?? 'food')
   const [spendingType, setSpendingType] = useState<SpendingType>(editing?.spendingType ?? 'need')
-  const [date, setDate] = useState(editing?.date ?? getTodayISO())
+  const [date, setDate] = useState(editing?.date ?? defaultDate ?? getTodayISO())
   const [note, setNote] = useState(editing?.note ?? '')
-  const [saving, setSaving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -126,7 +134,7 @@ function ExpenseModalContent({
       aria-modal="true"
       aria-labelledby="expense-modal-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
+        if (e.target === e.currentTarget && !saving) onClose()
       }}
     >
       <div className="modal-sheet">
@@ -134,7 +142,7 @@ function ExpenseModalContent({
           <h2 id="expense-modal-title" className="modal-title">
             {editing ? 'Edit expense' : 'Add expense'}
           </h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close modal">
+          <button type="button" className="icon-btn" onClick={onClose} disabled={saving} aria-label="Close modal">
             <X size={18} />
           </button>
         </div>
@@ -153,6 +161,7 @@ function ExpenseModalContent({
               className="amount-input tabular"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
+              onWheel={(e) => e.currentTarget.blur()}
               autoFocus
               required
             />

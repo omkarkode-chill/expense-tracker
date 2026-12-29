@@ -76,14 +76,14 @@ export function addDays(isoDate: string, days: number): string {
   return toLocalISODate(next)
 }
 
-export function formatDateHeading(isoDate: string): string {
-  const today = getTodayISO()
+export function formatDateHeading(isoDate: string, todayISO?: string): string {
+  const today = todayISO ?? getTodayISO()
   if (isoDate === today) return 'Today'
   if (isoDate === addDays(today, -1)) return 'Yesterday'
 
   const [y, m, d] = isoDate.split('-').map(Number)
   const date = new Date(y, m - 1, d)
-  const currentYear = new Date().getFullYear()
+  const currentYear = Number(today.slice(0, 4))
 
   return date.toLocaleDateString('en-US', {
     weekday: 'short',
@@ -180,11 +180,23 @@ function parseCSVRows(rawText: string): string[][] {
     }
   }
 
+  if (inQuotes) {
+    throw new Error('Malformed CSV: unclosed quoted field.')
+  }
+
   row.push(field)
   if (row.some((cell) => cell.trim().length > 0)) {
     rows.push(row)
   }
   return rows
+}
+
+function parseAmountValue(raw: unknown): number {
+  if (typeof raw === 'number') return raw
+  if (typeof raw !== 'string') return NaN
+  const cleaned = raw.trim().replace(/[₹$€£,\s]/g, '')
+  if (!cleaned) return NaN
+  return Number(cleaned)
 }
 
 export function isValidCalendarDate(iso: string): boolean {
@@ -245,11 +257,18 @@ export function parseImportedExpensesDetailed(rawText: string, filename: string)
 
   if (filename.toLowerCase().endsWith('.json') || trimmed.startsWith('[') || trimmed.startsWith('{')) {
     const parsed = JSON.parse(trimmed) as unknown
-    const list = Array.isArray(parsed)
-      ? parsed
-      : typeof parsed === 'object' && parsed !== null && Array.isArray((parsed as { expenses?: unknown }).expenses)
-        ? (parsed as { expenses: unknown[] }).expenses
-        : []
+    let list: unknown[]
+    if (Array.isArray(parsed)) {
+      list = parsed
+    } else if (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      Array.isArray((parsed as { expenses?: unknown }).expenses)
+    ) {
+      list = (parsed as { expenses: unknown[] }).expenses
+    } else {
+      throw new Error('JSON file must be an array or an object with an "expenses" array.')
+    }
 
     const rows: ImportedExpenseRow[] = []
     for (const item of list) {
@@ -258,7 +277,7 @@ export function parseImportedExpensesDetailed(rawText: string, filename: string)
         continue
       }
       const row = item as Record<string, unknown>
-      const amount = Number(row.amount)
+      const amount = parseAmountValue(row.amount)
       const roundedAmount = Math.round(amount * 100) / 100
       if (!Number.isFinite(amount) || roundedAmount <= 0 || roundedAmount > MAX_EXPENSE_AMOUNT) {
         skippedCount++
@@ -316,7 +335,7 @@ export function parseImportedExpensesDetailed(rawText: string, filename: string)
   const rows: ImportedExpenseRow[] = []
   for (let i = 1; i < parsedRows.length; i++) {
     const cols = parsedRows[i]
-    const amount = Number((cols[idxAmount] ?? '').trim())
+    const amount = parseAmountValue(cols[idxAmount] ?? '')
     const roundedAmount = Math.round(amount * 100) / 100
     if (!Number.isFinite(amount) || roundedAmount <= 0 || roundedAmount > MAX_EXPENSE_AMOUNT) {
       skippedCount++

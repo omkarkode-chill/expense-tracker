@@ -29,6 +29,7 @@ import { CategoryIcon } from './CategoryIcon'
 interface OverviewViewProps {
   expenses: Expense[]
   totalExpenseCount: number
+  isLoadingCloud: boolean
   todayISO: string
   selectedMonth: string
   scope: TimeScope
@@ -52,6 +53,7 @@ interface OverviewViewProps {
 export function OverviewView({
   expenses,
   totalExpenseCount,
+  isLoadingCloud,
   todayISO,
   selectedMonth,
   scope,
@@ -87,6 +89,13 @@ export function OverviewView({
 
   const prevMonthKey = useMemo(() => shiftMonthKey(selectedMonth, -1), [selectedMonth])
 
+  const totalSpent = useMemo(() => scopedExpenses.reduce((sum, e) => sum + e.amount, 0), [scopedExpenses])
+
+  const currentThroughTodayTotal = useMemo(
+    () => scopedExpenses.filter((e) => e.date <= todayISO).reduce((sum, e) => sum + e.amount, 0),
+    [scopedExpenses, todayISO],
+  )
+
   const prevComparison = useMemo(() => {
     if (scope === 'year') {
       const isCurrentYear = selectedYear === currentYear
@@ -100,6 +109,7 @@ export function OverviewView({
           .reduce((sum, e) => sum + e.amount, 0)
         return {
           total,
+          currentComparable: currentThroughTodayTotal,
           badgeLabel: `${prevYear} YTD`,
           footLabel: `Same period in ${prevYear}`,
         }
@@ -109,6 +119,7 @@ export function OverviewView({
         .reduce((sum, e) => sum + e.amount, 0)
       return {
         total,
+        currentComparable: totalSpent,
         badgeLabel: prevYear,
         footLabel: `In ${prevYear}`,
       }
@@ -124,6 +135,7 @@ export function OverviewView({
       const rangeText = todayDay === 1 ? `${prevShort} 1` : `${prevShort} 1–${todayDay}`
       return {
         total,
+        currentComparable: currentThroughTodayTotal,
         badgeLabel: rangeText,
         footLabel: rangeText,
       }
@@ -134,35 +146,62 @@ export function OverviewView({
       .reduce((sum, e) => sum + e.amount, 0)
     return {
       total,
+      currentComparable: totalSpent,
       badgeLabel: prevShort,
       footLabel: 'Last month',
     }
-  }, [expenses, prevMonthKey, prevYear, scope, selectedMonth, selectedYear, currentMonth, currentYear, todayISO, todayDay])
+  }, [
+    expenses,
+    prevMonthKey,
+    prevYear,
+    scope,
+    selectedMonth,
+    selectedYear,
+    currentMonth,
+    currentYear,
+    todayISO,
+    todayDay,
+    totalSpent,
+    currentThroughTodayTotal,
+  ])
 
   const prevPeriodTotal = prevComparison.total
-  const totalSpent = useMemo(() => scopedExpenses.reduce((sum, e) => sum + e.amount, 0), [scopedExpenses])
 
   const averageMetric = useMemo(() => {
     if (scope === 'month') {
-      const divisor = selectedMonth === currentMonth ? todayDay : getDaysInMonth(selectedMonth)
+      const isCurrent = selectedMonth === currentMonth
+      const divisor = isCurrent ? todayDay : getDaysInMonth(selectedMonth)
+      const numerator = isCurrent ? currentThroughTodayTotal : totalSpent
       return {
         label: 'Daily avg',
-        sub: 'Per day',
-        value: scopedExpenses.length === 0 ? 0 : totalSpent / Math.max(1, divisor),
+        sub: isCurrent ? 'Through today' : 'Per day',
+        value: scopedExpenses.length === 0 ? 0 : numerator / Math.max(1, divisor),
       }
     }
-    const monthsElapsed = selectedYear === currentYear ? Number(currentMonth.slice(5, 7)) : 12
+    const isCurrent = selectedYear === currentYear
+    const monthsElapsed = isCurrent ? Number(currentMonth.slice(5, 7)) : 12
+    const numerator = isCurrent ? currentThroughTodayTotal : totalSpent
     return {
       label: 'Monthly avg',
-      sub: selectedYear === currentYear ? `Across ${monthsElapsed} mo` : 'Per month',
-      value: scopedExpenses.length === 0 ? 0 : totalSpent / Math.max(1, monthsElapsed),
+      sub: isCurrent ? `Across ${monthsElapsed} mo` : 'Per month',
+      value: scopedExpenses.length === 0 ? 0 : numerator / Math.max(1, monthsElapsed),
     }
-  }, [scopedExpenses.length, scope, selectedMonth, selectedYear, currentMonth, currentYear, totalSpent, todayDay])
+  }, [
+    scopedExpenses.length,
+    scope,
+    selectedMonth,
+    selectedYear,
+    currentMonth,
+    currentYear,
+    totalSpent,
+    currentThroughTodayTotal,
+    todayDay,
+  ])
 
   const periodDelta = useMemo(() => {
     if (prevPeriodTotal <= 0) return null
-    return ((totalSpent - prevPeriodTotal) / prevPeriodTotal) * 100
-  }, [prevPeriodTotal, totalSpent])
+    return ((prevComparison.currentComparable - prevPeriodTotal) / prevPeriodTotal) * 100
+  }, [prevPeriodTotal, prevComparison.currentComparable])
 
   const categoryBreakdown = useMemo(() => {
     const map = new Map<CategoryId, { amount: number; count: number }>()
@@ -283,6 +322,15 @@ export function OverviewView({
     return parts
   }, [activeSpendingType, activeCategory, activeQuery])
 
+  if (totalExpenseCount === 0 && isLoadingCloud) {
+    return (
+      <section className="card empty-state">
+        <div className="spinner" />
+        <p className="empty-desc">Loading your expenses…</p>
+      </section>
+    )
+  }
+
   if (totalExpenseCount === 0) {
     return (
       <section className="card empty-state">
@@ -340,7 +388,13 @@ export function OverviewView({
       <section className="hero-summary">
         <div className="kpi-hero">
           <div className="kpi-hero-label">
-            <span>{scope === 'month' ? 'Total spent this month' : `Total spent in ${selectedYear}`}</span>
+            <span>
+              {scope === 'month'
+                ? selectedMonth === currentMonth
+                  ? 'Total spent this month'
+                  : `Total spent in ${formatMonthLabel(selectedMonth)}`
+                : `Total spent in ${selectedYear}`}
+            </span>
             {periodDelta !== null && (
               <span className="delta-badge">
                 {periodDelta <= 0 ? <ArrowDownRight size={13} /> : <ArrowUpRight size={13} />}
@@ -428,7 +482,7 @@ export function OverviewView({
 
             <div className="split-bar" role="img" aria-label={`Needs ${spendingBreakdown[0].pct}%, Wants ${spendingBreakdown[1].pct}%`}>
               {spendingBreakdown.map((item) =>
-                item.amount > 0 ? (
+                item.amount > 0 && item.pct > 0 ? (
                   <div
                     key={item.id}
                     className={`split-bar-segment ${item.id}`}
@@ -556,7 +610,7 @@ export function OverviewView({
                       <div className="bar-track">
                         <div
                           className="bar-fill"
-                          style={{ width: `${Math.max(cat.pct, 3)}%`, background: cat.color }}
+                          style={{ width: `${cat.pct > 0 ? Math.max(cat.pct, 3) : 0}%`, background: cat.color }}
                         />
                       </div>
                     </button>
@@ -603,7 +657,7 @@ export function OverviewView({
 
               <div className="chart-box" style={{ flex: 1, minHeight: 240 }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={activeTrendData} margin={{ top: 8, right: 6, left: -12, bottom: 0 }}>
+                  <BarChart data={activeTrendData} margin={{ top: 8, right: 6, left: 0, bottom: 0 }}>
                     <CartesianGrid vertical={false} stroke={gridStroke} />
                     <XAxis
                       dataKey="label"

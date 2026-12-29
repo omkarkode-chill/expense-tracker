@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react'
 import { CURRENCIES } from '../constants'
 import {
   expensesToCSV,
+  getTodayISO,
   parseImportedExpensesDetailed,
   triggerDownload,
   type ImportedExpenseRow,
@@ -77,7 +78,7 @@ export function SettingsView({
       onNotify('No expenses to export yet.')
       return
     }
-    const stamp = new Date().toISOString().slice(0, 10)
+    const stamp = getTodayISO()
     triggerDownload(expensesToCSV(expenses), `spendlog-${stamp}.csv`, 'text/csv;charset=utf-8')
     onNotify(`Exported ${expenses.length} expenses to CSV.`)
   }
@@ -87,7 +88,7 @@ export function SettingsView({
       onNotify('No expenses to export yet.')
       return
     }
-    const stamp = new Date().toISOString().slice(0, 10)
+    const stamp = getTodayISO()
     const payload = JSON.stringify({ exportedAt: new Date().toISOString(), expenses }, null, 2)
     triggerDownload(payload, `spendlog-backup-${stamp}.json`, 'application/json')
     onNotify(`Exported ${expenses.length} expenses to JSON.`)
@@ -225,7 +226,7 @@ export function SettingsView({
           <div className="setting-row">
             <div>
               <div className="setting-label">Currency</div>
-              <div className="setting-desc">Used across totals, charts, and inputs.</div>
+              <div className="setting-desc">Display symbol only — does not convert existing amounts.</div>
             </div>
             <select
               aria-label="Currency"
