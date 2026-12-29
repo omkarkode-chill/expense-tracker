@@ -14,9 +14,16 @@ import { ExpensesView } from './components/ExpensesView'
 import { OverviewView } from './components/OverviewView'
 import { SettingsView } from './components/SettingsView'
 import { useExpenses } from './hooks/useExpenses'
-import { formatMonthLabel, getCurrentMonthKey, shiftMonthKey } from './lib/format'
+import {
+  formatMonthLabel,
+  getCurrentMonthKey,
+  getCurrentYearKey,
+  getYearKey,
+  shiftMonthKey,
+  shiftYearInMonthKey,
+} from './lib/format'
 import { loadSettings, saveSettings } from './lib/storage'
-import type { AppSettings, AppView, CategoryId, Expense, ExpenseInput, SpendingType } from './types'
+import type { AppSettings, AppView, CategoryId, Expense, ExpenseInput, SpendingType, TimeScope } from './types'
 
 export function App() {
   const {
@@ -50,6 +57,7 @@ export function App() {
     typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)').matches : false,
   )
   const [view, setView] = useState<AppView>('overview')
+  const [scope, setScope] = useState<TimeScope>('month')
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey())
   const [historyCategory, setHistoryCategory] = useState<CategoryId | 'all'>('all')
   const [historySpendingType, setHistorySpendingType] = useState<SpendingType | 'all'>('all')
@@ -58,6 +66,8 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null)
 
   const currentMonthKey = getCurrentMonthKey()
+  const currentYearKey = getCurrentYearKey()
+  const selectedYearKey = getYearKey(selectedMonth)
   const isDark = settings.theme === 'dark' || (settings.theme === 'system' && systemDark)
 
   useEffect(() => {
@@ -263,22 +273,32 @@ export function App() {
 
         {view !== 'settings' && (
           <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 16 }}>
-            <div className="month-switcher" aria-label="Select month">
+            <div className="month-switcher" aria-label={scope === 'month' ? 'Select month' : 'Select year'}>
               <button
                 type="button"
                 className="month-switcher-btn"
-                aria-label="Previous month"
-                onClick={() => setSelectedMonth((m) => shiftMonthKey(m, -1))}
+                aria-label={scope === 'month' ? 'Previous month' : 'Previous year'}
+                onClick={() =>
+                  setSelectedMonth((m) =>
+                    scope === 'month' ? shiftMonthKey(m, -1) : shiftYearInMonthKey(m, -1, currentMonthKey),
+                  )
+                }
               >
                 <ChevronLeft size={17} />
               </button>
-              <span className="month-switcher-label">{formatMonthLabel(selectedMonth)}</span>
+              <span className="month-switcher-label">
+                {scope === 'month' ? formatMonthLabel(selectedMonth) : selectedYearKey}
+              </span>
               <button
                 type="button"
                 className="month-switcher-btn"
-                aria-label="Next month"
-                disabled={selectedMonth >= currentMonthKey}
-                onClick={() => setSelectedMonth((m) => shiftMonthKey(m, 1))}
+                aria-label={scope === 'month' ? 'Next month' : 'Next year'}
+                disabled={scope === 'month' ? selectedMonth >= currentMonthKey : selectedYearKey >= currentYearKey}
+                onClick={() =>
+                  setSelectedMonth((m) =>
+                    scope === 'month' ? shiftMonthKey(m, 1) : shiftYearInMonthKey(m, 1, currentMonthKey),
+                  )
+                }
               >
                 <ChevronRight size={17} />
               </button>
@@ -290,6 +310,8 @@ export function App() {
           <OverviewView
             expenses={expenses}
             selectedMonth={selectedMonth}
+            scope={scope}
+            onScopeChange={setScope}
             currency={settings.currency}
             isDark={isDark}
             isLocalMode={mode === 'local'}
@@ -313,6 +335,8 @@ export function App() {
           <ExpensesView
             expenses={expenses}
             selectedMonth={selectedMonth}
+            scope={scope}
+            onScopeChange={setScope}
             currency={settings.currency}
             isDark={isDark}
             initialCategory={historyCategory}

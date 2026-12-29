@@ -17,6 +17,8 @@ export type ThemeMode = 'system' | 'light' | 'dark'
 
 export type AppView = 'overview' | 'expenses' | 'settings'
 
+export type TimeScope = 'month' | 'year'
+
 export type SyncStatus = 'synced' | 'syncing' | 'offline' | 'error' | 'local'
 
 export interface Expense {

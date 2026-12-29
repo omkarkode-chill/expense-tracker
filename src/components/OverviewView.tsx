@@ -1,4 +1,4 @@
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Plus, Sparkles, Wallet } from 'lucide-react'
+import { ArrowDownRight, ArrowRight, ArrowUpRight, ChevronRight, Plus, Sparkles, Wallet } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
   Bar,
@@ -18,16 +18,20 @@ import {
   formatMonthLabel,
   formatShortDate,
   getCurrentMonthKey,
+  getCurrentYearKey,
   getDaysInMonth,
   getMonthKey,
+  getYearKey,
   shiftMonthKey,
 } from '../lib/format'
-import type { CategoryId, CurrencyCode, Expense, SpendingType } from '../types'
+import type { CategoryId, CurrencyCode, Expense, SpendingType, TimeScope } from '../types'
 import { CategoryIcon } from './CategoryIcon'
 
 interface OverviewViewProps {
   expenses: Expense[]
   selectedMonth: string
+  scope: TimeScope
+  onScopeChange: (scope: TimeScope) => void
   currency: CurrencyCode
   isDark: boolean
   isLocalMode: boolean
@@ -42,6 +46,8 @@ interface OverviewViewProps {
 export function OverviewView({
   expenses,
   selectedMonth,
+  scope,
+  onScopeChange,
   currency,
   isDark,
   isLocalMode,
@@ -52,40 +58,56 @@ export function OverviewView({
   onViewAllExpenses,
   onLoadSampleData,
 }: OverviewViewProps) {
-  const [scope, setScope] = useState<'month' | 'all'>('month')
   const [trendMode, setTrendMode] = useState<'daily' | 'monthly'>('daily')
   const [todayDay] = useState(() => new Date().getDate())
+  const selectedYear = getYearKey(selectedMonth)
+  const prevYear = String(Number(selectedYear) - 1)
+  const currentMonth = getCurrentMonthKey()
+  const currentYear = getCurrentYearKey()
 
   const scopedExpenses = useMemo(() => {
-    if (scope === 'all') return expenses
+    if (scope === 'year') {
+      return expenses.filter((e) => getYearKey(e.date) === selectedYear)
+    }
     return expenses.filter((e) => getMonthKey(e.date) === selectedMonth)
-  }, [expenses, selectedMonth, scope])
+  }, [expenses, selectedMonth, selectedYear, scope])
 
   const prevMonthKey = useMemo(() => shiftMonthKey(selectedMonth, -1), [selectedMonth])
 
-  const prevMonthTotal = useMemo(() => {
+  const prevPeriodTotal = useMemo(() => {
+    if (scope === 'year') {
+      return expenses
+        .filter((e) => getYearKey(e.date) === prevYear)
+        .reduce((sum, e) => sum + e.amount, 0)
+    }
     return expenses
       .filter((e) => getMonthKey(e.date) === prevMonthKey)
       .reduce((sum, e) => sum + e.amount, 0)
-  }, [expenses, prevMonthKey])
+  }, [expenses, prevMonthKey, prevYear, scope])
 
   const totalSpent = useMemo(() => scopedExpenses.reduce((sum, e) => sum + e.amount, 0), [scopedExpenses])
 
-  const dailyAverage = useMemo(() => {
-    if (scopedExpenses.length === 0) return 0
+  const averageMetric = useMemo(() => {
     if (scope === 'month') {
-      const currentMonth = getCurrentMonthKey()
       const divisor = selectedMonth === currentMonth ? todayDay : getDaysInMonth(selectedMonth)
-      return totalSpent / Math.max(1, divisor)
+      return {
+        label: 'Daily avg',
+        sub: 'Per day',
+        value: scopedExpenses.length === 0 ? 0 : totalSpent / Math.max(1, divisor),
+      }
     }
-    const uniqueDays = new Set(scopedExpenses.map((e) => e.date)).size
-    return totalSpent / Math.max(1, uniqueDays)
-  }, [scopedExpenses, scope, selectedMonth, totalSpent, todayDay])
+    const monthsElapsed = selectedYear === currentYear ? Number(currentMonth.slice(5, 7)) : 12
+    return {
+      label: 'Monthly avg',
+      sub: selectedYear === currentYear ? `Across ${monthsElapsed} mo` : 'Per month',
+      value: scopedExpenses.length === 0 ? 0 : totalSpent / Math.max(1, monthsElapsed),
+    }
+  }, [scopedExpenses.length, scope, selectedMonth, selectedYear, currentMonth, currentYear, totalSpent, todayDay])
 
-  const momDelta = useMemo(() => {
-    if (scope !== 'month' || prevMonthTotal <= 0) return null
-    return ((totalSpent - prevMonthTotal) / prevMonthTotal) * 100
-  }, [scope, prevMonthTotal, totalSpent])
+  const periodDelta = useMemo(() => {
+    if (prevPeriodTotal <= 0) return null
+    return ((totalSpent - prevPeriodTotal) / prevPeriodTotal) * 100
+  }, [prevPeriodTotal, totalSpent])
 
   const categoryBreakdown = useMemo(() => {
     const map = new Map<CategoryId, { amount: number; count: number }>()
@@ -156,8 +178,14 @@ export function OverviewView({
 
   const monthlyChartData = useMemo(() => {
     const keys: string[] = []
-    for (let i = -5; i <= 0; i++) {
-      keys.push(shiftMonthKey(selectedMonth, i))
+    if (scope === 'year') {
+      for (let m = 1; m <= 12; m++) {
+        keys.push(`${selectedYear}-${String(m).padStart(2, '0')}`)
+      }
+    } else {
+      for (let i = -5; i <= 0; i++) {
+        keys.push(shiftMonthKey(selectedMonth, i))
+      }
     }
     return keys.map((key) => {
       let need = 0
@@ -177,10 +205,10 @@ export function OverviewView({
         amount: Math.round((need + want) * 100) / 100,
       }
     })
-  }, [expenses, selectedMonth])
+  }, [expenses, scope, selectedMonth, selectedYear])
 
   const recentExpenses = scopedExpenses.slice(0, 5)
-  const activeTrendData = trendMode === 'daily' && scope === 'month' ? dailyChartData : monthlyChartData
+  const activeTrendData = scope === 'month' && trendMode === 'daily' ? dailyChartData : monthlyChartData
   const needColor = isDark ? SPENDING_TYPE_MAP.need.colorDark : SPENDING_TYPE_MAP.need.color
   const wantColor = isDark ? SPENDING_TYPE_MAP.want.colorDark : SPENDING_TYPE_MAP.want.color
   const gridStroke = isDark ? 'rgba(238,241,239,0.08)' : 'rgba(22,27,24,0.07)'
@@ -218,22 +246,22 @@ export function OverviewView({
         <div>
           <h1 className="page-title">Overview</h1>
           <p className="page-subtitle">
-            {scope === 'month' ? formatMonthLabel(selectedMonth) : 'All recorded expenses'}
+            {scope === 'month' ? formatMonthLabel(selectedMonth) : `Year ${selectedYear}`}
           </p>
         </div>
         <div className="scope-toggle" role="group" aria-label="Timeframe">
-          <button type="button" className={scope === 'month' ? 'active' : ''} onClick={() => setScope('month')}>
+          <button type="button" className={scope === 'month' ? 'active' : ''} onClick={() => onScopeChange('month')}>
             Month
           </button>
           <button
             type="button"
-            className={scope === 'all' ? 'active' : ''}
+            className={scope === 'year' ? 'active' : ''}
             onClick={() => {
-              setScope('all')
+              onScopeChange('year')
               setTrendMode('monthly')
             }}
           >
-            All time
+            Year
           </button>
         </div>
       </div>
@@ -242,11 +270,12 @@ export function OverviewView({
       <section className="hero-summary">
         <div className="kpi-hero">
           <div className="kpi-hero-label">
-            <span>{scope === 'month' ? 'Total spent this month' : 'Total spent overall'}</span>
-            {momDelta !== null && (
+            <span>{scope === 'month' ? 'Total spent this month' : `Total spent in ${selectedYear}`}</span>
+            {periodDelta !== null && (
               <span className="delta-badge">
-                {momDelta <= 0 ? <ArrowDownRight size={13} /> : <ArrowUpRight size={13} />}
-                {Math.abs(Math.round(momDelta))}% vs {formatMonthLabel(prevMonthKey, 'short')}
+                {periodDelta <= 0 ? <ArrowDownRight size={13} /> : <ArrowUpRight size={13} />}
+                {Math.abs(Math.round(periodDelta))}% vs{' '}
+                {scope === 'month' ? formatMonthLabel(prevMonthKey, 'short') : prevYear}
               </span>
             )}
           </div>
@@ -255,9 +284,9 @@ export function OverviewView({
             <span>
               {scopedExpenses.length} {scopedExpenses.length === 1 ? 'expense' : 'expenses'}
             </span>
-            {scope === 'month' && prevMonthTotal > 0 && (
+            {prevPeriodTotal > 0 && (
               <span style={{ opacity: 0.78 }}>
-                · Last month {formatCurrency(prevMonthTotal, currency)}
+                · {scope === 'month' ? 'Last month' : `In ${prevYear}`} {formatCurrency(prevPeriodTotal, currency)}
               </span>
             )}
           </div>
@@ -265,9 +294,9 @@ export function OverviewView({
 
         <div className="kpi-grid">
           <div className="kpi-tile">
-            <span className="kpi-tile-label">{scope === 'month' ? 'Daily avg' : 'Active day avg'}</span>
-            <span className="kpi-tile-value tabular">{formatCurrency(dailyAverage, currency)}</span>
-            <span className="kpi-tile-sub">{scope === 'month' ? 'Per day' : 'Spending days'}</span>
+            <span className="kpi-tile-label">{averageMetric.label}</span>
+            <span className="kpi-tile-value tabular">{formatCurrency(averageMetric.value, currency)}</span>
+            <span className="kpi-tile-sub">{averageMetric.sub}</span>
           </div>
           <div className="kpi-tile">
             <span className="kpi-tile-label">Entries</span>
@@ -286,9 +315,11 @@ export function OverviewView({
 
       {scopedExpenses.length === 0 ? (
         <section className="card empty-state" style={{ marginBottom: 18 }}>
-          <h2 className="empty-title">No expenses in {formatMonthLabel(selectedMonth)}</h2>
+          <h2 className="empty-title">
+            No expenses in {scope === 'month' ? formatMonthLabel(selectedMonth) : selectedYear}
+          </h2>
           <p className="empty-desc">
-            Switch to another month or log a new expense to see insights for this period.
+            Switch to another {scope === 'month' ? 'month' : 'year'} or log a new expense to see insights for this period.
           </p>
           <div className="empty-actions">
             <button type="button" className="btn btn-primary" onClick={onAddExpense}>
@@ -303,7 +334,10 @@ export function OverviewView({
           <section className="card needs-wants-card">
             <div className="card-header" style={{ marginBottom: 14 }}>
               <h2 className="card-title">Needs vs Wants</h2>
-              <span className="card-meta">Click to filter</span>
+              <button type="button" className="card-action-btn" onClick={onViewAllExpenses}>
+                Filter
+                <ChevronRight size={14} />
+              </button>
             </div>
 
             <div className="split-bar" role="img" aria-label={`Needs ${spendingBreakdown[0].pct}%, Wants ${spendingBreakdown[1].pct}%`}>
@@ -329,20 +363,22 @@ export function OverviewView({
                     key={item.id}
                     type="button"
                     className="nw-stat-tile"
+                    aria-label={`Filter expenses by ${item.label}`}
                     onClick={() => onOpenSpendingType(item.id)}
                   >
                     <div className="nw-stat-top">
                       <span className="nw-stat-label">
                         <span className="category-dot" style={{ background: color }} />
-                        {item.label}
+                        <span>{item.label}</span>
                       </span>
                       <span className="nw-stat-pct tabular" style={{ color }}>
                         {item.pct}%
+                        <ChevronRight size={13} className="inline-chevron" />
                       </span>
                     </div>
                     <div className="nw-stat-value tabular">{formatCurrency(item.amount, currency)}</div>
                     <div className="nw-stat-sub">
-                      {item.count} {item.count === 1 ? 'entry' : 'entries'} · {item.hint}
+                      {item.count} {item.count === 1 ? 'entry' : 'entries'} · {item.shortHint}
                     </div>
                   </button>
                 )
@@ -355,7 +391,10 @@ export function OverviewView({
             <div className="card">
               <div className="card-header">
                 <h2 className="card-title">By category</h2>
-                <span className="card-meta">Click to filter</span>
+                <button type="button" className="card-action-btn" onClick={onViewAllExpenses}>
+                  Filter
+                  <ChevronRight size={14} />
+                </button>
               </div>
               <div className="donut-layout">
                 <div className="donut-wrap">
@@ -404,6 +443,7 @@ export function OverviewView({
                       key={cat.id}
                       type="button"
                       className="category-bar-row"
+                      aria-label={`Filter expenses by ${cat.label}`}
                       onClick={() => onOpenCategory(cat.id)}
                     >
                       <div className="category-bar-top">
@@ -415,6 +455,7 @@ export function OverviewView({
                         <div className="category-bar-right">
                           <span className="category-amount tabular">{formatCurrency(cat.amount, currency)}</span>
                           <span className="category-pct tabular">{cat.pct}%</span>
+                          <ChevronRight size={13} className="row-chevron" />
                         </div>
                       </div>
                       <div className="bar-track">
@@ -432,7 +473,7 @@ export function OverviewView({
             <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
               <div className="card-header" style={{ marginBottom: 10 }}>
                 <h2 className="card-title">Spending trend</h2>
-                {scope === 'month' && (
+                {scope === 'month' ? (
                   <div className="scope-toggle" role="group" aria-label="Chart granularity">
                     <button
                       type="button"
@@ -449,6 +490,8 @@ export function OverviewView({
                       6 months
                     </button>
                   </div>
+                ) : (
+                  <span className="card-meta">Jan–Dec {selectedYear}</span>
                 )}
               </div>
 
@@ -472,7 +515,8 @@ export function OverviewView({
                       axisLine={false}
                       tickLine={false}
                       tick={{ fill: axisColor, fontSize: 11.5 }}
-                      interval={trendMode === 'daily' && scope === 'month' ? 4 : 0}
+                      interval={trendMode === 'daily' && scope === 'month' ? 4 : scope === 'year' ? 'preserveStartEnd' : 0}
+                      minTickGap={6}
                     />
                     <YAxis
                       axisLine={false}

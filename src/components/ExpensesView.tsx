@@ -1,8 +1,8 @@
 import { Plus, ReceiptText, Search, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { CATEGORIES, CATEGORY_MAP, SPENDING_TYPES, SPENDING_TYPE_MAP } from '../constants'
-import { formatCurrency, formatDateHeading, formatMonthLabel, getMonthKey } from '../lib/format'
-import type { CategoryId, CurrencyCode, Expense, SpendingType } from '../types'
+import { formatCurrency, formatDateHeading, formatMonthLabel, getMonthKey, getYearKey } from '../lib/format'
+import type { CategoryId, CurrencyCode, Expense, SpendingType, TimeScope } from '../types'
 import { CategoryIcon } from './CategoryIcon'
 
 type SortOrder = 'newest' | 'oldest' | 'highest' | 'lowest'
@@ -10,6 +10,8 @@ type SortOrder = 'newest' | 'oldest' | 'highest' | 'lowest'
 interface ExpensesViewProps {
   expenses: Expense[]
   selectedMonth: string
+  scope: TimeScope
+  onScopeChange: (scope: TimeScope) => void
   currency: CurrencyCode
   isDark: boolean
   initialCategory: CategoryId | 'all'
@@ -23,6 +25,8 @@ interface ExpensesViewProps {
 export function ExpensesView({
   expenses,
   selectedMonth,
+  scope,
+  onScopeChange,
   currency,
   isDark,
   initialCategory,
@@ -32,14 +36,15 @@ export function ExpensesView({
   onAddExpense,
   onEditExpense,
 }: ExpensesViewProps) {
-  const [scope, setScope] = useState<'month' | 'all'>('month')
   const [query, setQuery] = useState('')
   const [sortOrder, setSortOrder] = useState<SortOrder>('newest')
+  const selectedYear = getYearKey(selectedMonth)
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     const list = expenses.filter((e) => {
       if (scope === 'month' && getMonthKey(e.date) !== selectedMonth) return false
+      if (scope === 'year' && getYearKey(e.date) !== selectedYear) return false
       if (initialCategory !== 'all' && e.category !== initialCategory) return false
       if (initialSpendingType !== 'all' && e.spendingType !== initialSpendingType) return false
       if (q) {
@@ -65,7 +70,7 @@ export function ExpensesView({
           return b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)
       }
     })
-  }, [expenses, scope, selectedMonth, initialCategory, initialSpendingType, query, sortOrder])
+  }, [expenses, scope, selectedMonth, selectedYear, initialCategory, initialSpendingType, query, sortOrder])
 
   const filteredTotal = useMemo(() => filtered.reduce((sum, e) => sum + e.amount, 0), [filtered])
 
@@ -96,15 +101,15 @@ export function ExpensesView({
           <h1 className="page-title">Expenses</h1>
           <p className="page-subtitle tabular">
             {filtered.length} {filtered.length === 1 ? 'entry' : 'entries'} · {formatCurrency(filteredTotal, currency)}
-            {scope === 'month' ? ` in ${formatMonthLabel(selectedMonth)}` : ' overall'}
+            {scope === 'month' ? ` in ${formatMonthLabel(selectedMonth)}` : ` in ${selectedYear}`}
           </p>
         </div>
         <div className="scope-toggle" role="group" aria-label="Timeframe">
-          <button type="button" className={scope === 'month' ? 'active' : ''} onClick={() => setScope('month')}>
+          <button type="button" className={scope === 'month' ? 'active' : ''} onClick={() => onScopeChange('month')}>
             Month
           </button>
-          <button type="button" className={scope === 'all' ? 'active' : ''} onClick={() => setScope('all')}>
-            All time
+          <button type="button" className={scope === 'year' ? 'active' : ''} onClick={() => onScopeChange('year')}>
+            Year
           </button>
         </div>
       </div>
@@ -180,7 +185,7 @@ export function ExpensesView({
           <p className="empty-desc">
             {hasFilters
               ? 'Try clearing your search or filters.'
-              : `You haven't logged any expenses in ${formatMonthLabel(selectedMonth)}.`}
+              : `You haven't logged any expenses in ${scope === 'month' ? formatMonthLabel(selectedMonth) : selectedYear}.`}
           </p>
           <div className="empty-actions">
             {hasFilters && (

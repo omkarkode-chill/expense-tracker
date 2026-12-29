@@ -97,6 +97,7 @@ export interface SpendingTypeMeta {
   label: string
   shortLabel: string
   hint: string
+  shortHint: string
   color: string
   colorDark: string
   tintLight: string
@@ -109,6 +110,7 @@ export const SPENDING_TYPES: SpendingTypeMeta[] = [
     label: 'Needs',
     shortLabel: 'Need',
     hint: 'Essentials like rice, bills',
+    shortHint: 'Essentials',
     color: '#157A55',
     colorDark: '#39B985',
     tintLight: '#E6F5EF',
@@ -119,6 +121,7 @@ export const SPENDING_TYPES: SpendingTypeMeta[] = [
     label: 'Wants',
     shortLabel: 'Want',
     hint: 'Extras like pizza, movies',
+    shortHint: 'Extras',
     color: '#D97736',
     colorDark: '#E89154',
     tintLight: '#FDF1E8',
