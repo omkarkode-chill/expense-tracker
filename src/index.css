@@ -585,6 +585,18 @@ button {
   transform: scale(0.97);
 }
 
+.card-action-btn.active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--accent);
+}
+
+.card-action-btn.active:hover {
+  background: color-mix(in srgb, var(--accent-soft) 80%, var(--accent) 12%);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  color: var(--accent);
+}
+
 /* ── Overview Layout ── */
 
 .hero-summary {

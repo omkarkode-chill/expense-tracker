@@ -7,12 +7,13 @@ import {
   Plus,
   Settings,
 } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AuthView } from './components/AuthView'
 import { ExpenseModal } from './components/ExpenseModal'
 import { ExpensesView } from './components/ExpensesView'
 import { OverviewView } from './components/OverviewView'
 import { SettingsView } from './components/SettingsView'
+import { CATEGORY_MAP, SPENDING_TYPE_MAP } from './constants'
 import { useExpenses } from './hooks/useExpenses'
 import {
   formatMonthLabel,
@@ -61,6 +62,7 @@ export function App() {
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey())
   const [historyCategory, setHistoryCategory] = useState<CategoryId | 'all'>('all')
   const [historySpendingType, setHistorySpendingType] = useState<SpendingType | 'all'>('all')
+  const [historyQuery, setHistoryQuery] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null)
   const [toast, setToast] = useState<string | null>(null)
@@ -69,6 +71,29 @@ export function App() {
   const currentYearKey = getCurrentYearKey()
   const selectedYearKey = getYearKey(selectedMonth)
   const isDark = settings.theme === 'dark' || (settings.theme === 'system' && systemDark)
+
+  const hasFilters = Boolean(
+    historyQuery.trim() || historyCategory !== 'all' || historySpendingType !== 'all',
+  )
+
+  const filteredExpenses = useMemo(() => {
+    const q = historyQuery.trim().toLowerCase()
+    if (!q && historyCategory === 'all' && historySpendingType === 'all') {
+      return expenses
+    }
+    return expenses.filter((e) => {
+      if (historyCategory !== 'all' && e.category !== historyCategory) return false
+      if (historySpendingType !== 'all' && e.spendingType !== historySpendingType) return false
+      if (q) {
+        const cat = CATEGORY_MAP[e.category]?.label.toLowerCase() ?? ''
+        const st = SPENDING_TYPE_MAP[e.spendingType]
+        const typeText = `${st?.label ?? ''} ${st?.shortLabel ?? ''}`.toLowerCase()
+        const note = e.note.toLowerCase()
+        if (!note.includes(q) && !cat.includes(q) && !typeText.includes(q)) return false
+      }
+      return true
+    })
+  }, [expenses, historyCategory, historySpendingType, historyQuery])
 
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
@@ -121,14 +146,18 @@ export function App() {
     notify('Expense deleted.')
   }
 
-  function handleOpenCategory(category: CategoryId) {
+  function handleClearFilters() {
+    setHistoryCategory('all')
     setHistorySpendingType('all')
+    setHistoryQuery('')
+  }
+
+  function handleOpenCategory(category: CategoryId) {
     setHistoryCategory(category)
     setView('expenses')
   }
 
   function handleOpenSpendingType(spendingType: SpendingType) {
-    setHistoryCategory('all')
     setHistorySpendingType(spendingType)
     setView('expenses')
   }
@@ -308,22 +337,24 @@ export function App() {
 
         {view === 'overview' && (
           <OverviewView
-            expenses={expenses}
+            expenses={filteredExpenses}
+            totalExpenseCount={expenses.length}
             selectedMonth={selectedMonth}
             scope={scope}
             onScopeChange={setScope}
             currency={settings.currency}
             isDark={isDark}
             isLocalMode={mode === 'local'}
+            activeCategory={historyCategory}
+            activeSpendingType={historySpendingType}
+            activeQuery={historyQuery}
+            hasFilters={hasFilters}
+            onClearFilters={handleClearFilters}
             onAddExpense={openNewExpense}
             onEditExpense={openEditExpense}
             onOpenCategory={handleOpenCategory}
             onOpenSpendingType={handleOpenSpendingType}
-            onViewAllExpenses={() => {
-              setHistoryCategory('all')
-              setHistorySpendingType('all')
-              setView('expenses')
-            }}
+            onViewAllExpenses={() => setView('expenses')}
             onLoadSampleData={() => {
               loadSampleData()
               notify('Loaded sample expenses.')
@@ -333,7 +364,7 @@ export function App() {
 
         {view === 'expenses' && (
           <ExpensesView
-            expenses={expenses}
+            expenses={filteredExpenses}
             selectedMonth={selectedMonth}
             scope={scope}
             onScopeChange={setScope}
@@ -341,8 +372,12 @@ export function App() {
             isDark={isDark}
             initialCategory={historyCategory}
             initialSpendingType={historySpendingType}
+            query={historyQuery}
+            hasFilters={hasFilters}
             onCategoryChange={setHistoryCategory}
             onSpendingTypeChange={setHistorySpendingType}
+            onQueryChange={setHistoryQuery}
+            onClearFilters={handleClearFilters}
             onAddExpense={openNewExpense}
             onEditExpense={openEditExpense}
           />

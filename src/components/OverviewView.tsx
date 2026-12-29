@@ -1,4 +1,4 @@
-import { ArrowDownRight, ArrowRight, ArrowUpRight, ChevronRight, Plus, Sparkles, Wallet } from 'lucide-react'
+import { ArrowDownRight, ArrowRight, ArrowUpRight, ChevronRight, Plus, Sparkles, Wallet, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
   Bar,
@@ -29,12 +29,18 @@ import { CategoryIcon } from './CategoryIcon'
 
 interface OverviewViewProps {
   expenses: Expense[]
+  totalExpenseCount: number
   selectedMonth: string
   scope: TimeScope
   onScopeChange: (scope: TimeScope) => void
   currency: CurrencyCode
   isDark: boolean
   isLocalMode: boolean
+  activeCategory: CategoryId | 'all'
+  activeSpendingType: SpendingType | 'all'
+  activeQuery: string
+  hasFilters: boolean
+  onClearFilters: () => void
   onAddExpense: () => void
   onEditExpense: (expense: Expense) => void
   onOpenCategory: (category: CategoryId) => void
@@ -45,12 +51,18 @@ interface OverviewViewProps {
 
 export function OverviewView({
   expenses,
+  totalExpenseCount,
   selectedMonth,
   scope,
   onScopeChange,
   currency,
   isDark,
   isLocalMode,
+  activeCategory,
+  activeSpendingType,
+  activeQuery,
+  hasFilters,
+  onClearFilters,
   onAddExpense,
   onEditExpense,
   onOpenCategory,
@@ -214,7 +226,21 @@ export function OverviewView({
   const gridStroke = isDark ? 'rgba(238,241,239,0.08)' : 'rgba(22,27,24,0.07)'
   const axisColor = isDark ? '#76817B' : '#7A837E'
 
-  if (expenses.length === 0) {
+  const filterParts = useMemo(() => {
+    const parts: string[] = []
+    if (activeSpendingType !== 'all') {
+      parts.push(SPENDING_TYPE_MAP[activeSpendingType]?.label ?? activeSpendingType)
+    }
+    if (activeCategory !== 'all') {
+      parts.push(CATEGORY_MAP[activeCategory]?.label ?? activeCategory)
+    }
+    if (activeQuery.trim()) {
+      parts.push(`"${activeQuery.trim()}"`)
+    }
+    return parts
+  }, [activeSpendingType, activeCategory, activeQuery])
+
+  if (totalExpenseCount === 0) {
     return (
       <section className="card empty-state">
         <div className="empty-icon">
@@ -247,6 +273,7 @@ export function OverviewView({
           <h1 className="page-title">Overview</h1>
           <p className="page-subtitle">
             {scope === 'month' ? formatMonthLabel(selectedMonth) : `Year ${selectedYear}`}
+            {filterParts.length > 0 && ` · Filtered: ${filterParts.join(' · ')}`}
           </p>
         </div>
         <div className="scope-toggle" role="group" aria-label="Timeframe">
@@ -316,12 +343,22 @@ export function OverviewView({
       {scopedExpenses.length === 0 ? (
         <section className="card empty-state" style={{ marginBottom: 18 }}>
           <h2 className="empty-title">
-            No expenses in {scope === 'month' ? formatMonthLabel(selectedMonth) : selectedYear}
+            {hasFilters
+              ? 'No matching expenses'
+              : `No expenses in ${scope === 'month' ? formatMonthLabel(selectedMonth) : selectedYear}`}
           </h2>
           <p className="empty-desc">
-            Switch to another {scope === 'month' ? 'month' : 'year'} or log a new expense to see insights for this period.
+            {hasFilters
+              ? `No expenses match your current filter in ${scope === 'month' ? formatMonthLabel(selectedMonth) : selectedYear}.`
+              : `Switch to another ${scope === 'month' ? 'month' : 'year'} or log a new expense to see insights for this period.`}
           </p>
           <div className="empty-actions">
+            {hasFilters && (
+              <button type="button" className="btn btn-secondary" onClick={onClearFilters}>
+                <X size={15} />
+                Clear filter
+              </button>
+            )}
             <button type="button" className="btn btn-primary" onClick={onAddExpense}>
               <Plus size={16} />
               Add expense
@@ -334,10 +371,17 @@ export function OverviewView({
           <section className="card needs-wants-card">
             <div className="card-header" style={{ marginBottom: 14 }}>
               <h2 className="card-title">Needs vs Wants</h2>
-              <button type="button" className="card-action-btn" onClick={onViewAllExpenses}>
-                Filter
-                <ChevronRight size={14} />
-              </button>
+              {hasFilters ? (
+                <button type="button" className="card-action-btn active" onClick={onClearFilters}>
+                  Clear filter
+                  <X size={13} />
+                </button>
+              ) : (
+                <button type="button" className="card-action-btn" onClick={onViewAllExpenses}>
+                  Filter
+                  <ChevronRight size={14} />
+                </button>
+              )}
             </div>
 
             <div className="split-bar" role="img" aria-label={`Needs ${spendingBreakdown[0].pct}%, Wants ${spendingBreakdown[1].pct}%`}>
@@ -391,10 +435,17 @@ export function OverviewView({
             <div className="card">
               <div className="card-header">
                 <h2 className="card-title">By category</h2>
-                <button type="button" className="card-action-btn" onClick={onViewAllExpenses}>
-                  Filter
-                  <ChevronRight size={14} />
-                </button>
+                {hasFilters ? (
+                  <button type="button" className="card-action-btn active" onClick={onClearFilters}>
+                    Clear filter
+                    <X size={13} />
+                  </button>
+                ) : (
+                  <button type="button" className="card-action-btn" onClick={onViewAllExpenses}>
+                    Filter
+                    <ChevronRight size={14} />
+                  </button>
+                )}
               </div>
               <div className="donut-layout">
                 <div className="donut-wrap">
@@ -430,7 +481,9 @@ export function OverviewView({
                     </PieChart>
                   </ResponsiveContainer>
                   <div className="donut-center">
-                    <span className="donut-center-label">{categoryBreakdown.length} categories</span>
+                    <span className="donut-center-label">
+                      {categoryBreakdown.length} {categoryBreakdown.length === 1 ? 'category' : 'categories'}
+                    </span>
                     <span className="donut-center-value tabular">
                       {formatCurrency(totalSpent, currency, totalSpent >= 100000)}
                     </span>
@@ -565,7 +618,13 @@ export function OverviewView({
                         )
                       }}
                     />
-                    <Bar dataKey="need" stackId="spend" fill={needColor} maxBarSize={38} />
+                    <Bar
+                      dataKey="need"
+                      stackId="spend"
+                      fill={needColor}
+                      radius={activeSpendingType === 'need' ? [4, 4, 0, 0] : [0, 0, 0, 0]}
+                      maxBarSize={38}
+                    />
                     <Bar dataKey="want" stackId="spend" fill={wantColor} radius={[4, 4, 0, 0]} maxBarSize={38} />
                   </BarChart>
                 </ResponsiveContainer>

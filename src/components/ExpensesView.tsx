@@ -16,8 +16,12 @@ interface ExpensesViewProps {
   isDark: boolean
   initialCategory: CategoryId | 'all'
   initialSpendingType: SpendingType | 'all'
+  query: string
+  hasFilters: boolean
   onCategoryChange: (category: CategoryId | 'all') => void
   onSpendingTypeChange: (spendingType: SpendingType | 'all') => void
+  onQueryChange: (query: string) => void
+  onClearFilters: () => void
   onAddExpense: () => void
   onEditExpense: (expense: Expense) => void
 }
@@ -31,29 +35,22 @@ export function ExpensesView({
   isDark,
   initialCategory,
   initialSpendingType,
+  query,
+  hasFilters,
   onCategoryChange,
   onSpendingTypeChange,
+  onQueryChange,
+  onClearFilters,
   onAddExpense,
   onEditExpense,
 }: ExpensesViewProps) {
-  const [query, setQuery] = useState('')
   const [sortOrder, setSortOrder] = useState<SortOrder>('newest')
   const selectedYear = getYearKey(selectedMonth)
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
     const list = expenses.filter((e) => {
       if (scope === 'month' && getMonthKey(e.date) !== selectedMonth) return false
       if (scope === 'year' && getYearKey(e.date) !== selectedYear) return false
-      if (initialCategory !== 'all' && e.category !== initialCategory) return false
-      if (initialSpendingType !== 'all' && e.spendingType !== initialSpendingType) return false
-      if (q) {
-        const cat = CATEGORY_MAP[e.category]?.label.toLowerCase() ?? ''
-        const st = SPENDING_TYPE_MAP[e.spendingType]
-        const typeText = `${st?.label ?? ''} ${st?.shortLabel ?? ''}`.toLowerCase()
-        const note = e.note.toLowerCase()
-        if (!note.includes(q) && !cat.includes(q) && !typeText.includes(q)) return false
-      }
       return true
     })
 
@@ -70,7 +67,7 @@ export function ExpensesView({
           return b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)
       }
     })
-  }, [expenses, scope, selectedMonth, selectedYear, initialCategory, initialSpendingType, query, sortOrder])
+  }, [expenses, scope, selectedMonth, selectedYear, sortOrder])
 
   const filteredTotal = useMemo(() => filtered.reduce((sum, e) => sum + e.amount, 0), [filtered])
 
@@ -91,8 +88,6 @@ export function ExpensesView({
       items,
     }))
   }, [filtered, sortOrder, filteredTotal])
-
-  const hasFilters = Boolean(query.trim() || initialCategory !== 'all' || initialSpendingType !== 'all')
 
   return (
     <div>
@@ -124,7 +119,7 @@ export function ExpensesView({
               className="input"
               placeholder="Search note, category, or need/want..."
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => onQueryChange(e.target.value)}
             />
           </div>
 
@@ -192,11 +187,7 @@ export function ExpensesView({
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => {
-                  setQuery('')
-                  onSpendingTypeChange('all')
-                  onCategoryChange('all')
-                }}
+                onClick={onClearFilters}
               >
                 <X size={15} />
                 Clear filters
